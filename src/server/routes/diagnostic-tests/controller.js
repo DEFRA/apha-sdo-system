@@ -3,6 +3,10 @@ import { generateUniqueReference } from '@defra/forms-engine-plugin/engine/refer
 import { canUpdateDiagnosticTests } from '#/server/auth/report-access.js'
 import { POST_SIGN_IN_PATH } from '#/server/auth/auth-constants.js'
 import { statusCodes } from '#/server/common/constants/status-codes.js'
+import {
+  diagnosticTestsSubmissionType,
+  reportTypesByCode
+} from '#/server/forms/report-types.js'
 import { submissionIdentity } from '#/server/forms/services/submission-identity.js'
 import { reportMonthYearLabel } from '#/server/forms/validation/report-file-name.js'
 
@@ -20,8 +24,7 @@ import {
 } from './diagnostic-tests-workbook.js'
 import {
   getLabDiagnosticTests,
-  saveLabDetails,
-  saveLabDiagnosticTests
+  recordLabDiagnosticTests
 } from './lab-diagnostic-tests.js'
 import {
   LABORATORY_DETAILS_PATH,
@@ -46,10 +49,14 @@ const CONFIRMATION_SESSION_KEY = 'diagnosticTestsConfirmation'
 // The last line of the report journeys' guidance (see report-journey.js)
 const SUBMISSION_GUIDANCE = 'We will contact you if we need more information.'
 
+// The report held back until the pipeline accepts the tests (see
+// diagnostic-tests-gate.js)
+const REPORTING_GUIDANCE = `You can submit a ‘${reportTypesByCode.get('AHR').title}’ once your diagnostic tests have been accepted. This usually takes a few minutes.`
+
 // `form` and `processName` of the record, the way a report journey's slug and
 // report type code fill them (see src/server/forms/services/output-service.js)
-export const DIAGNOSTIC_TESTS_FORM = 'diagnostic-tests'
-export const DIAGNOSTIC_TESTS_PROCESS_NAME = 'DT'
+export const DIAGNOSTIC_TESTS_FORM = diagnosticTestsSubmissionType.slug
+export const DIAGNOSTIC_TESTS_PROCESS_NAME = diagnosticTestsSubmissionType.code
 
 // The checkboxes share one name, so the payload carries the ticked tests as
 // one value or an array of them; each test's select is named after its key
@@ -280,9 +287,9 @@ export function endDiagnosticTestsConfirmation(request) {
  * "Which qualifying tests do you have in use?": the tests a lab uses for each
  * pathogen and whether each is UKAS accredited. Reached from the laboratory
  * details page by a user who can submit Animal Health Regulations; without
- * its answers in the session the user is sent there first. The lab's
- * current tests, when it has defined them, are already ticked. Opening the
- * page ends the previous submission's confirmation.
+ * its answers in the session the user is sent there first. The tests of the
+ * lab's latest submission, when it has made one, are already ticked. Opening
+ * the page ends the previous submission's confirmation.
  */
 export const diagnosticTestsGetController = {
   async handler(request, h) {
@@ -309,8 +316,10 @@ export const diagnosticTestsGetController = {
  * Continue: the ticked tests are validated and, once they pass, written into
  * APHA's workbook and delivered with the record of them and the laboratory
  * details to the Azure container under the reference number, as a report
- * is, and kept as the lab's current tests and details. The user is then
- * sent to the confirmation. A failed delivery
+ * is, and kept as the lab's latest diagnostic tests, not accepted yet (see
+ * lab-diagnostic-tests.js): the lab's Animal Health Regulations reports are
+ * held back until the pipeline accepts them (see diagnostic-tests-gate.js).
+ * The user is then sent to the confirmation. A failed delivery
  * surfaces as the service's error page, as it does for a report, and
  * nothing is kept. Without the laboratory details in the session (it
  * expired) the user is sent back to give them.
@@ -343,12 +352,15 @@ export const diagnosticTestsPostController = {
     )
 
     await deliverDiagnosticTestsSubmission({
+      request,
       submission,
-      workbook: buildDiagnosticTestsWorkbook(selections),
-      logger: request.logger
+      workbook: buildDiagnosticTestsWorkbook(selections)
     })
-    await saveLabDiagnosticTests(request, h, selections)
-    await saveLabDetails(request, h, laboratoryDetails)
+    await recordLabDiagnosticTests(request, {
+      submission,
+      selections,
+      laboratoryDetails
+    })
 
     clearJourneyLaboratoryDetails(request)
     request.yar.set(CONFIRMATION_SESSION_KEY, {
@@ -385,6 +397,7 @@ export const diagnosticTestsConfirmationGetController = {
     return h.view('diagnostic-tests/confirmation', {
       pageTitle: DIAGNOSTIC_TESTS_CONFIRMATION_TITLE,
       referenceNumber: confirmation.referenceNumber,
+      reportingGuidance: REPORTING_GUIDANCE,
       submissionGuidance: SUBMISSION_GUIDANCE,
       submissionWelcomePath: POST_SIGN_IN_PATH
     })

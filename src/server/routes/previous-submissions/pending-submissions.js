@@ -1,10 +1,10 @@
 import { config } from '#/config/config.js'
-import { reportTypesByCode } from '#/server/forms/report-types.js'
+import { submissionTypesByCode } from '#/server/forms/report-types.js'
 
 /**
- * The reports a lab has just submitted, which the APHA SDO API does not
- * return yet: the pipeline that loads a delivered report takes about a
- * minute. Each is kept, by the lab's name, in the shared server cache
+ * The reports a lab has just submitted, and its diagnostic tests, which the
+ * APHA SDO API does not return yet: the pipeline that loads a delivered
+ * report takes about a minute. Each is kept, by the lab's name, in the shared server cache
  * (Redis on CDP), so every user of the lab sees it, whichever instance
  * serves them. The submission history shows it as processing until the
  * API returns its reference (see submission-history.js), and for no longer
@@ -38,7 +38,7 @@ function isPending(entry, now) {
     entry !== null &&
     typeof entry === 'object' &&
     typeof entry.referenceNumber === 'string' &&
-    reportTypesByCode.has(entry.processName) &&
+    submissionTypesByCode.has(entry.processName) &&
     Date.parse(entry.submittedAt) >
       now - config.get('submissionHistoryApi.pendingTtlMs')
   )
@@ -54,11 +54,12 @@ async function pendingOf(cache, laboratoryId) {
 }
 
 /**
- * Keeps a delivered report as its lab's latest, until the API returns it.
- * Takes the record written as submission.json (see
- * src/server/forms/services/output-service.js); a record without a lab or a
- * report type is not kept. The report has been delivered by then, so a
- * failure is logged rather than thrown.
+ * Keeps a delivered report or diagnostic tests declaration as its lab's
+ * latest, until the API returns it. Takes the record written as
+ * submission.json (see src/server/forms/services/output-service.js and
+ * src/server/routes/diagnostic-tests/diagnostic-tests-output.js); a record
+ * without a lab or of nothing the history lists is not kept. It has been
+ * delivered by then, so a failure is logged rather than thrown.
  * @param {import('@hapi/hapi').Request} request
  * @param {{ referenceNumber: string, processName: string | null, organisationId: string | null, reportMonthYear?: string | null, submittedAt: string, fileName?: string }} submission
  */
@@ -66,7 +67,7 @@ export async function recordPendingSubmission(request, submission) {
   const cache = cacheOf(request)
   const { referenceNumber, processName, organisationId } = submission
 
-  if (!cache || !organisationId || !reportTypesByCode.has(processName)) {
+  if (!cache || !organisationId || !submissionTypesByCode.has(processName)) {
     return
   }
 

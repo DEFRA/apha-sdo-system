@@ -2,8 +2,8 @@ import Joi from 'joi'
 import escapeHtml from 'lodash/escape.js'
 
 import { formatDate } from '#/config/nunjucks/filters/format-date.js'
-import { getAllowedReportTypes } from '#/server/auth/report-access.js'
-import { reportTypes } from '#/server/forms/report-types.js'
+import { getAllowedSubmissionTypes } from '#/server/auth/report-access.js'
+import { submissionTypes } from '#/server/forms/report-types.js'
 import { SUBMISSION_STATUS, getSubmissionPage } from './submission-history.js'
 
 export const PREVIOUS_SUBMISSIONS_PATH = '/previous-submissions'
@@ -22,7 +22,6 @@ const ALL_SUBMISSIONS_LABEL = 'All submissions'
 
 const SUBMITTED_ON_FORMAT = 'dd/MM/yyyy'
 const NOT_KNOWN_TEXT = 'Not known'
-const WEB_FORM_TEXT = 'Web form'
 const TABLE_CLASS = 'app-submissions-table'
 const FILE_NAME_CELL_CLASS = 'app-submissions-table__file-name'
 
@@ -44,19 +43,20 @@ const RESUBMITTABLE_STATUSES = new Set([
 const RESUBMIT_HREF = '#'
 
 /**
- * "Bat rabies", "Animal Health Regulations": a report type's title without
+ * "Bat rabies", "Reportable diseases monthly": a report type's title without
  * the trailing "report", short enough for a tab.
- * @param {{ title: string }} reportType - an entry of the report type registry
+ * @param {{ title: string }} submissionType - an entry of submissionTypes
  */
-function tabLabelOf(reportType) {
-  return reportType.title.replace(/ report$/, '')
+function tabLabelOf(submissionType) {
+  return submissionType.title.replace(/ report$/, '')
 }
 
-// The uploaded file's name, or that the report was typed into the web form
-function howSubmittedCell(submission) {
+// The uploaded file's name or, for a web form report or the diagnostic
+// tests, the name of the workbook built from what was typed in
+function fileNameCell(submission) {
   return submission.fileName
     ? { text: submission.fileName, classes: FILE_NAME_CELL_CLASS }
-    : { text: WEB_FORM_TEXT }
+    : { text: NOT_KNOWN_TEXT }
 }
 
 function submittedCell(submission) {
@@ -88,10 +88,10 @@ function actionsCell(submission) {
 }
 
 /**
- * A GOV.UK table of one page of reports, one line each. The report type
- * column, by code (BR, AHR), is only needed where reports of more than one
- * type are listed together. Reports that are accepted or rejected can be
- * resubmitted.
+ * A GOV.UK table of one page of submissions, one line each. The type
+ * column, by code (BR, AHR, DT), is only needed where submissions of more
+ * than one type are listed together. Submissions that are accepted or
+ * rejected can be resubmitted.
  */
 function buildTable(submissions, { showReportType }) {
   return {
@@ -100,7 +100,7 @@ function buildTable(submissions, { showReportType }) {
       { text: 'Period' },
       ...(showReportType ? [{ text: 'Type' }] : []),
       { text: 'Submitted' },
-      { text: 'Method' },
+      { text: 'File name' },
       { text: 'Reference' },
       { text: 'Status' },
       { text: 'Actions' }
@@ -109,7 +109,7 @@ function buildTable(submissions, { showReportType }) {
       { text: submission.reportMonthYear ?? NOT_KNOWN_TEXT },
       ...(showReportType ? [{ text: submission.reportType.code }] : []),
       submittedCell(submission),
-      howSubmittedCell(submission),
+      fileNameCell(submission),
       { text: submission.referenceNumber },
       statusCell(submission),
       actionsCell(submission)
@@ -133,26 +133,27 @@ function buildPagination(hrefOf, { page, hasNextPage }, label) {
   }
 }
 
-function reportTypeListing(reportType) {
+function submissionTypeListing(submissionType) {
   return {
-    key: reportType.slug,
-    label: tabLabelOf(reportType),
-    heading: `${reportType.title}s`,
-    reportTypes: [reportType],
+    key: submissionType.slug,
+    label: tabLabelOf(submissionType),
+    heading: `${submissionType.title}s`,
+    reportTypes: [submissionType],
     showReportType: false,
-    emptyText: `You have not submitted any ${reportType.title}s yet.`
+    emptyText: `You have not submitted any ${submissionType.title}s yet.`,
+    ...submissionType.history
   }
 }
 
 /**
- * What each panel lists: one report type each and, for a user who holds
- * more than one, every report together, first.
+ * What each panel lists: one submission type each and, for a user who
+ * holds more than one, every submission together, first.
  */
-function listingsOf(allowedReportTypes) {
-  const byReportType = allowedReportTypes.map(reportTypeListing)
+function listingsOf(allowedSubmissionTypes) {
+  const byType = allowedSubmissionTypes.map(submissionTypeListing)
 
-  if (allowedReportTypes.length < 2) {
-    return byReportType
+  if (allowedSubmissionTypes.length < 2) {
+    return byType
   }
 
   return [
@@ -160,11 +161,11 @@ function listingsOf(allowedReportTypes) {
       key: ALL_SUBMISSIONS_KEY,
       label: ALL_SUBMISSIONS_LABEL,
       heading: ALL_SUBMISSIONS_LABEL,
-      reportTypes: allowedReportTypes,
+      reportTypes: allowedSubmissionTypes,
       showReportType: true,
       emptyText: NO_SUBMISSIONS_TEXT
     },
-    ...byReportType
+    ...byType
   ]
 }
 
@@ -206,12 +207,12 @@ function emptyTextOf(emptyText, page) {
 }
 
 /**
- * "Previous submissions": the reports the user's lab has submitted, newest
- * first, for the report types the user holds. Reached from Submission
- * Welcome. A user who holds Bat rabies and Animal Health Regulations
- * switches between all of them and each type's on GOV.UK tabs.
- * `?type={all or slug}&page={n}` pages through one of them; a query that
- * is not one is dropped. Without any report to show, it says so instead.
+ * "Previous submissions": what the user's lab has submitted, newest first,
+ * for the report types the user holds and, with Animal Health Regulations,
+ * the diagnostic tests. Reached from Submission Welcome. A user who holds
+ * more than one switches between all of them and each type's on GOV.UK
+ * tabs. `?type={all or slug}&page={n}` pages through one of them; a query
+ * that is not one is dropped. Without anything to show, it says so instead.
  */
 export const previousSubmissionsGetController = {
   options: {
@@ -219,7 +220,7 @@ export const previousSubmissionsGetController = {
       query: Joi.object({
         type: Joi.string().valid(
           ALL_SUBMISSIONS_KEY,
-          ...reportTypes.map(({ slug }) => slug)
+          ...submissionTypes.map(({ slug }) => slug)
         ),
         page: Joi.number().integer().min(1).max(MAX_PAGE).default(1)
       }).unknown(true),
@@ -231,7 +232,7 @@ export const previousSubmissionsGetController = {
   async handler(request, h) {
     const { type, page } = request.query
     const panels = await Promise.all(
-      listingsOf(getAllowedReportTypes(request.auth.credentials?.user)).map(
+      listingsOf(getAllowedSubmissionTypes(request.auth.credentials?.user)).map(
         (listing) =>
           submissionsPanel(request, listing, listing.key === type ? page : 1)
       )

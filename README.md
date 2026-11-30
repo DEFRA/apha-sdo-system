@@ -523,11 +523,12 @@ diagnostic tests declaration included, goes under that folder.
   - `organisationUniqueId` is the lab's Customer Identity organisation ID. It
     is only present for external users, after `organisationName`; Entra does
     not identify the lab beyond its code.
-  - The lab's saved reports and diagnostic tests are still kept under the
-    session's lab (the Entra lab code or Customer Identity organisation ID),
-    not the name, and the pages still show the laboratory as before. Its
-    submission history is asked for by this name (see
-    [Previous submissions](#previous-submissions)).
+  - The lab's saved reports are still kept under the session's lab (the
+    Entra lab code or Customer Identity organisation ID), not the name, and
+    the pages still show the laboratory as before. Its submission history is
+    asked for, and its latest diagnostic tests kept, by this name (see
+    [Previous submissions](#previous-submissions) and
+    [Lab diagnostic tests store](#lab-diagnostic-tests-store)).
 - `fileName` is the data file the uploader completed or, for a web form
   report, the workbook built from its entries (below); it is left out when
   the report has neither.
@@ -675,8 +676,9 @@ report**, which asks for confirmation at
 `/animal-health-regulations/how-to-report/start-new` before the saved report
 is discarded; **Continue saved report** there picks it up instead. The upload
 option and **Update your diagnostic tests in use**, which comes last, are
-unaffected. Until the lab has defined its diagnostic tests a saved report is
-not offered (see [First-time setup](#first-time-setup)).
+unaffected. Until the pipeline has accepted the lab's latest diagnostic tests
+a saved report is not offered (see
+[Holding reports back](#holding-reports-back-until-the-tests-are-accepted)).
 
 ## Diagnostic tests
 
@@ -724,9 +726,9 @@ section of checkboxes, one per test. Ticking a test reveals an
 **Accreditation** select (Yes, No, Unknown), which must be answered for every
 ticked test; at least one test must be ticked. On an error the page comes
 back with the sections holding a tick or an error opened. **Go back** returns
-to the laboratory details. Once the lab has defined its tests, the page opens
-with them already ticked and their sections open, so updating them starts
-from what the lab has now.
+to the laboratory details. Once the lab has submitted its tests, the page
+opens with those of its latest submission already ticked and their sections
+open, so updating them starts from what the lab has now.
 
 **Continue** delivers the declaration the way a report is delivered: the
 workbook, filled in from the ticks, is written to the landing zone of the
@@ -736,14 +738,19 @@ then the record below alongside it as
 `landingzone/{referenceNumber}/submission.json`
 (`src/server/routes/diagnostic-tests/diagnostic-tests-output.js`, reusing the
 output service's `uploadSubmissionJson`). The workbook goes first, so a
-record is never written without the file it names. When
+record is never written without the file it names. Once delivered, it is
+kept as just submitted for the lab's submission history, as a report is (see
+[Reports just submitted](#reports-just-submitted)). When
 `AZURE_STORAGE_ENABLED` is off the submission is only logged
 (`Diagnostic tests submission received`). The tests and laboratory details
-are then kept as the lab's current ones (see below), the laboratory details
-are cleared from the session, and the user is sent to
+are then kept as the lab's latest submission, not accepted yet (see
+[Lab diagnostic tests store](#lab-diagnostic-tests-store)), the laboratory
+details are cleared from the session, and the user is sent to
 `/diagnostic-tests/confirmation`, laid out like the report journeys'
-confirmation: a "Form submitted" panel with the reference number, what
-happens next, and a link back to Submission Welcome. The reference is kept in
+confirmation: a "Diagnostic tests submitted" panel with the reference
+number, that a "Reportable diseases monthly report" can be submitted once
+the tests have been accepted (which usually takes a few minutes), and a link
+back to Submission Welcome. The reference is kept in
 the session, so refreshing the confirmation still shows it; opening either
 page of the journey again ends it. Without one, the confirmation sends the
 user to `/diagnostic-tests/laboratory-details`. A failed delivery shows the
@@ -811,128 +818,159 @@ month ("November 2026"), taken from the same instant as `submittedAt`:
 }
 ```
 
-### First-time setup
+### Holding reports back until the tests are accepted
 
 A lab's first step, once registered, is to give its laboratory details and
-define its diagnostic tests, which are submitted together. Until it has,
-Animal Health Regulations reports cannot be submitted; other report types are
-not affected.
+define its diagnostic tests, which are submitted together. Animal Health
+Regulations reports can only be submitted while the pipeline has accepted
+the lab's **latest** diagnostic tests submission: until the first one is
+accepted, and again after every update until that update is accepted. A
+lab whose latest submission is rejected stays held back until it submits
+again and that is accepted. Other report types are not affected.
+
+The gate (`diagnosticTestsStatusOf` in
+`src/server/routes/diagnostic-tests/diagnostic-tests-gate.js`, worked out
+once per request) puts the lab's latest submission in one of these states:
+
+| Status        | When                                                                                      |
+| ------------- | ----------------------------------------------------------------------------------------- |
+| `accepted`    | The kept submission is marked accepted, or any row the API returns for it is `Successful` |
+| `processing`  | The API returns it as running, or does not return it yet                                  |
+| `rejected`    | The API returns it as rejected (and no row of it as accepted)                             |
+| `unavailable` | The API cannot be read (fail closed: reports stay held back)                              |
+| `not-set-up`  | Nothing is kept for the lab and the API returns no diagnostic tests for it                |
+
+The latest submission is the one kept for the lab in Redis (see
+[Lab diagnostic tests store](#lab-diagnostic-tests-store)) or, when none is
+kept, the newest the API returns. It is looked up in the API with
+`getSubmissionPage` for `DT` (see [Submission history](#submission-history)),
+which also places a submission just made on the first page as processing.
+The API can list one submission more than once, an earlier row still
+`Running` beside a later `Successful` one, so any accepted row counts. Once
+accepted, the kept submission is marked so and the API is not asked again
+until the lab submits another; every gate check is then a Redis read. While
+it is not, How would you like to report and a blocked journey URL each ask
+the API (3 to 10 seconds on DEV). With `SUBMISSION_HISTORY_API_ENABLED` off,
+as locally, a submission kept for the lab is taken as accepted, so the
+service works without the API.
 
 - **Submission Welcome** still offers **Submit an Animal Health Regulations
-  report**. A user who only holds Animal Health Regulations is offered just
-  that (no submission history yet); a user who also holds Bat rabies keeps
-  Bat rabies and submission history.
-- **How would you like to report?** shows a GOV.UK notification banner asking
-  the user to set up their diagnostic tests, and offers only **Update your
-  diagnostic tests in use**: no upload, no web form, and no saved web form
-  report to continue. Posting any of those anyway gets "Select how you would
-  like to report". Once the tests are defined, upload and web form are
-  offered as usual, with **Update your diagnostic tests in use** last.
+  report**. A user who only holds Animal Health Regulations, whose lab has
+  not submitted its diagnostic tests, is offered just that (no submission
+  history yet); once the lab has submitted them, whatever their status, the
+  history is offered too, where they are listed. A user who also holds Bat
+  rabies keeps Bat rabies and submission history.
+- **How would you like to report?** shows a GOV.UK notification banner
+  saying why, and offers only **Update your diagnostic tests in use**: no
+  upload, no web form, and no saved web form report to continue. Posting any
+  of those anyway gets "Select how you would like to report". The banner
+  depends on the status:
+  - `not-set-up`: "You need to set up your diagnostic tests before you can
+    submit a ‘Reportable diseases monthly report’." and to select **Update
+    your diagnostic tests in use**.
+  - `processing`: "Your diagnostic tests are being processed." and that the
+    report can be submitted once they have been accepted, which usually
+    takes a few minutes.
+  - `rejected`: "Your diagnostic tests could not be accepted." and to select
+    **Update your diagnostic tests in use** and submit them again.
+  - `unavailable`: "We cannot check your diagnostic tests at the moment."
+    and to try again later.
+
+  Once the latest tests are accepted, upload and web form are offered as
+  usual, with **Update your diagnostic tests in use** last. The page does
+  not refresh itself: reload it to see a change.
+
 - **Journey URLs** opened directly (`/animal-health-regulations`,
   `/animal-health-regulations-web-form`, their pages,
   `/animal-health-regulations/how-to-report/start-new` and the preview routes)
   send the user to `/animal-health-regulations/how-to-report`, which is let
   through. This is the `requireDiagnosticTestsFirst` `onPostAuth` extension,
   which runs after `restrictReportJourneys`, so a user without the role still
-  gets `/no-access` first.
+  gets `/no-access` first. Because an update holds the whole lab back, a user
+  of the lab part-way through an Animal Health Regulations journey when
+  someone updates the tests is sent there on their next page.
 
-The rule lives in `src/server/routes/diagnostic-tests/diagnostic-tests-gate.js`
-(`carriesDiagnosticTests`, `isAwaitingDiagnosticTests`,
-`isHeldBackForDiagnosticTests`); it only asks the store below whether the lab
-has tests.
+### Lab diagnostic tests store
 
-### Lab diagnostic tests store (temporary)
+`src/server/routes/diagnostic-tests/lab-diagnostic-tests.js` keeps each
+lab's latest diagnostic tests submission in the shared server cache (segment
+`labDiagnosticTests`; memory locally, Redis on CDP), under the lab's name
+(the `organisationId` of its records, as its submission history is asked
+for), for a year from when it was last written. Every user of the lab sees
+the same, whichever instance serves them:
 
-`src/server/routes/diagnostic-tests/lab-diagnostic-tests.js` answers "what
-are this lab's current diagnostic tests?" for the gate and the tests page,
-and "what were this lab's last laboratory details?" for the laboratory
-details page:
+```json
+{
+  "referenceNumber": "ABC-DEF-GHJ",
+  "submittedAt": "2026-11-30T10:00:00.000Z",
+  "accepted": false,
+  "tests": { "bhv-fat": "Yes", "mycoplasma-pcr": "Unknown" },
+  "laboratoryDetails": { "addressLine1": "Y Buarth", "postcode": "SY23 1ND" }
+}
+```
 
-- `getLabDiagnosticTests(request)` resolves to `null` when the user's lab
-  (`organisationId`) has never defined its tests, otherwise to its tests in
+- `recordLabDiagnosticTests(request, { submission, selections,
+laboratoryDetails })` replaces the lab's record with a submission just
+  delivered, not accepted yet, which holds its reports back again. Blank
+  laboratory details are left out.
+- `markLabDiagnosticTestsAccepted(request, { referenceNumber, submittedAt })`
+  marks it accepted, for the gate. Without a record, one is kept for the
+  submission the API returned, with no tests or details; when the lab has
+  submitted again since, the newer record is left as it is.
+- `getLabDiagnosticTestsRecord(request)` resolves to the record, or `null`;
+  it is read once per request and memoised on `request.app`.
+- `getLabDiagnosticTests(request)` resolves to the tests of the record in
   catalogue order as `{ test, accreditation }` (the shape
-  `parseDiagnosticTestsPayload` reads a posted form into). It is read once
-  per request and memoised on `request.app`.
-- `saveLabDiagnosticTests(request, h, selections)` replaces the lab's tests.
-- `getLabDetails(request)` resolves to `null` when nothing is kept for the
-  lab, otherwise to its laboratory details with every field present (`null`
-  where it has no text). The page validates what it is posted, so this is
-  only a starting point.
-- `saveLabDetails(request, h, details)` replaces the lab's laboratory
-  details.
-- `registerLabDiagnosticTestsStore(server)` runs when the diagnostic tests
-  routes are registered.
+  `parseDiagnosticTestsPayload` reads a posted form into), or `null`, for the
+  tests page to start from. Tests no longer in the catalogue and
+  accreditations no longer offered are dropped.
+- `getLabDetails(request)` resolves to the record's laboratory details with
+  every field present (`null` where it has no text), or `null`, for the
+  laboratory details page to start from. The page validates what it is
+  posted, so this is only a starting point.
+- `registerLabDiagnosticTestsStore(server)` sets the cache up when the
+  diagnostic tests routes are registered.
 
-Until the backend can be queried, the store keeps the tests in an encrypted
-`diagnosticTests` cookie (iron, the session cookie password, one year,
-`HttpOnly`, `SameSite=Lax`), as `[organisationId, { testKey: accreditation }]`
-pairs for the two most recently saved labs, which keeps it well inside the
-4 KB browser limit. The laboratory details have their own `laboratoryDetails`
-cookie with the same options and cap, as `[organisationId, { field: text }]`
-pairs with blank fields left out; sharing one cookie could pass the limit.
-Sign-out leaves both in place. Tests no longer in the catalogue and
-accreditations no longer offered are dropped on read. Because they are
-cookies, the tests and details are only known to the browser that saved
-them: another user of the same lab, or another browser, is asked to set them
-up again. To start over locally, delete the `diagnosticTests` and
-`laboratoryDetails` cookies.
+A failure to read the record is logged as a warning and read as none (the
+API still decides the gate); a failure to write it is logged as an error.
+The `diagnosticTests` and `laboratoryDetails` cookies earlier versions kept
+the tests in are no longer read. To start over locally, restart the service
+(the memory cache) or delete the lab's key in Redis.
 
-Tests that open Animal Health Regulations journeys mock the store as
-"defined" with `test-helpers/lab-diagnostic-tests.js`, the seam a backend
-client will be mocked at too.
+Tests that open Animal Health Regulations journeys mock the store as holding
+an accepted submission with `test-helpers/lab-diagnostic-tests.js`.
 
-### Moving to the backend
-
-1. **Only the store changes.** Re-implement `getLabDiagnosticTests` as a
-   query by `organisationId`, resolving to `null` when nothing is stored and
-   otherwise to the rows mapped to catalogue entries. Re-implement
-   `saveLabDiagnosticTests` as a backend write, or as a no-op if the backend
-   builds its data from the delivered `submission.json`; `h` can be ignored.
-   `registerLabDiagnosticTestsStore` can set up the client. Every caller
-   already awaits the store and the memo keeps it to one call per request,
-   so the gate, Submission Welcome, the journey guard and the page stay as
-   they are. `getLabDetails` and `saveLabDetails` move the same way, from
-   the `laboratoryDetails` block of the record.
-2. **Mapping rows to the catalogue.** `diagnosticTestsData` carries pathogen
-   and test names. The (pathogen, test) pair is unique (several pathogens
-   share test names such as PCR), so rows can be matched on both. Better:
-   add each test's stable `key` to the rows of the record (as `testKey`) so
-   the backend can return it and the mapping survives a test being renamed.
-   Not done yet, because it changes the downstream record.
-3. **Removing the cookies.** Delete the cookie registrations and internals in
-   the store and the cookie-specific cases in `lab-diagnostic-tests.test.js`.
-   The two-lab cap goes with it. Tests mocking the store, including the
-   shared helper, keep working.
-4. **Per-lab answers.** The backend makes the tests the lab's rather than the
-   browser's; nothing outside the store depends on where they come from.
-5. **Decide what an unreachable backend means.** Holding Animal Health
-   Regulations back (fail closed) would show the "set up your diagnostic
-   tests" banner during an outage, so "How would you like to report?" would
-   need its own "we could not check" message; letting it through (fail open)
-   skips the first-time rule while the backend is down. Today an unreadable cookie
-   reads as never defined.
-6. **Freshness (optional).** If the backend returns when the tests were last
-   updated, the Animal Health Regulations check your answers confirmation
-   ("used this reporting month") could show it.
+**Mapping rows to the catalogue.** `diagnosticTestsData` in the record
+carries pathogen and test names. Should the tests ever be read back from the
+API rather than the store, the (pathogen, test) pair is unique (several
+pathogens share test names such as PCR), so rows can be matched on both.
+Better: add each test's stable `key` to the rows of the record (as
+`testKey`) so the mapping survives a test being renamed. Not done yet,
+because it changes the downstream record.
 
 ## Previous submissions
 
 Choosing **View your laboratory submission history** on Submission Welcome
 opens `/previous-submissions` ("Previous submissions"), which lists the
-lab's reports for each report type the user holds, newest first, one line
-each, under the headings **Period**, **Submitted** (DD/MM/YYYY), **Method**
-(the file name for an upload, "Web form" otherwise), **Reference**,
-**Status** and **Actions**. "Not known" stands in for a period or date the
-API does not give. The tables use 16px text and closer columns so all the
-columns fit; only a file name too long for the page wraps. Reports of a type
-the user does not hold are not asked for.
+lab's reports for each report type the user holds and, for a user who holds
+Animal Health Regulations, its diagnostic tests submissions, newest first,
+one line each, under the headings **Period**, **Submitted** (DD/MM/YYYY),
+**File name**, **Reference**, **Status** and **Actions**. **File name** is
+the uploaded file or, for a web form report or the diagnostic tests, the
+workbook built from what was typed in (such as
+`ABC-DEF-GHJ-2026-06-animal-health-regulations.xlsx` or
+`ABC-DEF-GHJ-diagnostic-tests.xlsx`). "Not known" stands in for a period,
+date or file name the API does not give; the period of the diagnostic tests
+is the month they were submitted. The tables use 16px text and closer
+columns so all the columns fit; only a file name too long for the page
+wraps. Submissions of a type the user does not hold are not asked for.
 
-- **One report type held:** a single table.
-- **Bat rabies and Animal Health Regulations held:** GOV.UK tabs, **All
-  submissions** first (the only table with a **Type** column, which reads
-  `BR` or `AHR`), then **Bat rabies** and **Reportable diseases monthly**.
-  Without JavaScript, or on a small screen, the tabs read as a list of
-  links to each section.
+- **Bat rabies only:** a single table.
+- **Animal Health Regulations held:** GOV.UK tabs, **All submissions** first
+  (the only table with a **Type** column, which reads `BR`, `AHR` or `DT`),
+  then **Bat rabies** for a user who also holds it, **Reportable diseases
+  monthly** and **Diagnostic tests** last. Without JavaScript, or on a small
+  screen, the tabs read as a list of links to each section.
 - **More than a page:** each table shows `SUBMISSION_HISTORY_API_PAGE_SIZE`
   reports (10) with GOV.UK pagination under it: previous and next only, as
   the API gives no total, so a full page is taken to have another after
@@ -944,7 +982,8 @@ the user does not hold are not asked for.
   the last says "There are no reports on this page." and links back.
 - **Nothing submitted:** "You have not submitted any reports yet." in place
   of the tables; a tab of a report type with no reports says so for that
-  type.
+  type, and the diagnostic tests tab says "You have not submitted any
+  diagnostic tests yet."
 - **API unavailable:** the tab whose reports could not be read says "Your
   submissions cannot be shown at the moment. Try again later." rather than
   that there are none; the failure is logged with the gateway's
@@ -953,10 +992,11 @@ the user does not hold are not asked for.
 The radio's hint on Submission Welcome names the newest report of the
 report types the user holds ("Last report submitted: Bat rabies report for
 February 2026"), asking the API for the first of them, or says "You have
-not submitted any reports yet". When the API cannot be read, the option has
-no hint. The option is still left out while every report type the user
-holds is held back for the diagnostic tests (see
-[First-time setup](#first-time-setup)).
+not submitted any reports yet". The diagnostic tests are not reports, so
+they are not named there. When the API cannot be read, the option has no
+hint. The option is left out while every report type the user holds is held
+back and their lab has not submitted its diagnostic tests (see
+[Holding reports back](#holding-reports-back-until-the-tests-are-accepted)).
 
 **Status** is a GOV.UK tag: blue **Processing**, green **Accepted** or red
 **Rejected**, read from the API's status (see below). A report the lab has
@@ -972,14 +1012,20 @@ journey yet (`#`).
 ### Submission history
 
 `src/server/routes/previous-submissions/submission-history.js` answers "what
-has this lab submitted?" for the page and Submission Welcome:
+has this lab submitted?" for the page, Submission Welcome and the
+diagnostic tests gate. What can be asked for are the `submissionTypes` of
+`src/server/forms/report-types.js`: the report types (`BR`, `AHR`) and
+`diagnosticTestsSubmissionType` (`DT`), which is not a report type (it has
+no forms-engine journey and no Submission Welcome radio).
+`getAllowedSubmissionTypes(user)` in `src/server/auth/report-access.js` is
+those the user holds, the diagnostic tests with Animal Health Regulations.
 
 - `getSubmissionPage(request, reportTypes, { page, pageSize })` resolves to
-  one page of the lab's reports of those types, asked for in one call,
+  one page of the lab's submissions of those types, asked for in one call,
   newest first as the API sorts them, as
   `{ submissions, page, totalPages, hasNextPage }`. Each submission is
   `{ referenceNumber, reportType, reportMonthYear, submittedAt, fileName,
-status }`, with `reportType` the registry entry, `submittedAt` an ISO
+status }`, with `reportType` the entry of `submissionTypes`, `submittedAt` an ISO
   timestamp and `status` one of `SUBMISSION_STATUS` (`processing`,
   `accepted`, `rejected`). `totalPages` is null when the API does not give
   a total; a full page is then taken to have another after it. Each page is
@@ -998,18 +1044,22 @@ every report of the lab is listed, whoever submitted it.
 
 ### Reports just submitted
 
-The pipeline takes about a minute to load a delivered report into the API.
-Until it does, `src/server/routes/previous-submissions/pending-submissions.js`
-stands in for it:
+The pipeline takes about a minute to load a delivered report or diagnostic
+tests declaration into the API. Until it does,
+`src/server/routes/previous-submissions/pending-submissions.js` stands in for
+it:
 
 - Once a report is delivered to Azure, the output service calls
-  `recordPendingSubmission(request, submission)`, which keeps
+  `recordPendingSubmission(request, submission)`, as the diagnostic tests
+  page does once it has delivered the tests, which keeps
   `{ referenceNumber, processName, reportMonthYear, submittedAt, fileName }`
   under the lab's name (`organisationId`) in the shared server cache
   (segment `pendingSubmissions`; memory locally, Redis on CDP), so every
   user of the lab sees it, whichever instance serves them. The lab keeps
-  its 20 latest. A report that fails to deliver, or any report while Azure
-  storage is off, is not kept, and diagnostic tests are not reports.
+  its 20 latest. A submission that fails to deliver, or any while Azure
+  storage is off, is not kept. Showing the diagnostic tests as processing
+  does not let the lab report: only the pipeline's acceptance does (see
+  [Holding reports back](#holding-reports-back-until-the-tests-are-accepted)).
 - `getSubmissionPage` places the lab's reports just submitted, of the report
   types asked for, among the API's rows on the first page by date, as
   **Processing**, unless the API already returns their reference
@@ -1018,8 +1068,8 @@ stands in for it:
   that is older than its last row belongs on a later page, where the API
   has it by then, so it is left out; a lab that submits more than a page
   of reports within the hour would otherwise see the oldest twice. So
-  **All submissions**, each report type's tab and the Submission Welcome
-  hint show a report the moment it is submitted, in its place.
+  **All submissions**, each tab and the Submission Welcome hint show a
+  submission the moment it is made, in its place.
 - A report is kept for `SUBMISSION_HISTORY_PENDING_TTL_MS` (1 hour) after
   it was submitted, in case the API never returns it. Later pages, the API
   being unavailable or turned off leave the history as the API has it.
@@ -1041,8 +1091,8 @@ does not have:
 
 `SubmissionDate` is SQL Server `datetime2` text without a zone and is read
 as UTC; `Date` alone would read it as local time, an hour out in summer. A
-row of a process that was not asked for (such as `DT`) or without a
-reference is dropped. Statuses map by name (`STATUSES_BY_NAME`): `Running`
+row of a process that was not asked for (such as `DT` on the Bat rabies
+tab) or without a reference is dropped. Statuses map by name (`STATUSES_BY_NAME`): `Running`
 is **Processing** and `Successful` **Accepted**; `Failed`, rejected and
 error are taken as **Rejected**, and pending, queued and the like as
 **Processing**. Any other status shows as **Processing** and is logged as
@@ -1065,7 +1115,7 @@ Authorization: Bearer {access token}
 
 As agreed with the API team: `laboratoryId` is required, so a lab only sees
 its own submissions; `processName` takes one or more of `BR`, `AHR` and
-`DT`, comma-separated (this service asks for `BR` and `AHR`); `page` and
+`DT`, comma-separated (this service asks for all three); `page` and
 `pageSize` page the results, newest first by `SubmissionDate`. Boomi
 defaults them to 1 and 10, but they are always sent. The names are case
 sensitive. There is no filter by user: the page lists the whole lab's
@@ -1073,7 +1123,8 @@ submissions. The access token comes from the client credentials grant at
 `SUBMISSION_HISTORY_API_TOKEN_URL`, is kept in memory and is requested
 again a minute before it expires, or after the gateway refuses it (401).
 Requests time out after `SUBMISSION_HISTORY_API_TIMEOUT_MS` (15 seconds):
-the token takes well under a second, but the DEV API answers in 3 to 5.
+the token takes well under a second, but the DEV API answers in 3 to 5
+(up to 10 for `DT`).
 Both go through global `fetch`, which uses the CDP proxy with
 `NODE_USE_ENV_PROXY=1`. The API answers an error as
 `[{ "message", "code", "errors": [{ "code", "message" }] }]`, at times with
@@ -1082,9 +1133,12 @@ status, with its codes and messages, so the page says the submissions
 cannot be shown rather than that there are none.
 
 The gateway allows 300 requests a minute. Submission Welcome makes one call
-and the page one per tab (three for a user who holds both report types),
-for some 18 to 20 Bat rabies users, busiest at the start of the month, so
-nothing is cached.
+and the page one per tab (four for a user who holds both report types:
+all, Bat rabies, Reportable diseases monthly and Diagnostic tests), for some
+18 to 20 Bat rabies users, busiest at the start of the month, so the history
+is not cached. The diagnostic tests gate asks once per request for a lab
+whose latest tests are not accepted yet, and not at all once they are (see
+[Holding reports back](#holding-reports-back-until-the-tests-are-accepted)).
 
 DEV environment variables:
 
@@ -1103,8 +1157,8 @@ Locally it goes in `.env`, never in source control.
 Check the settings with:
 
 ```bash
-npm run submissions:check                                    # "Test Lab 1", BR and AHR, page 1, 2 per page
-npm run submissions:check -- "APHA Weybridge" 5 BR,AHR,DT 2  # another lab, 5 per page, those processes, page 2
+npm run submissions:check                                # "Test Lab 1", BR, AHR and DT, page 1, 2 per page
+npm run submissions:check -- "APHA Weybridge" 5 BR,AHR 2 # another lab, 5 per page, those processes, page 2
 ```
 
 It asks for one page and prints the status, how long it took, the

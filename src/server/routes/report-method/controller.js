@@ -12,7 +12,9 @@ import {
   webFormResumePath
 } from '#/server/forms/services/report-draft-cache-service.js'
 import {
+  DIAGNOSTIC_TESTS_STATUS,
   carriesDiagnosticTests,
+  diagnosticTestsStatusOf,
   isHeldBackForDiagnosticTests
 } from '../diagnostic-tests/diagnostic-tests-gate.js'
 import { LABORATORY_DETAILS_PATH } from '../diagnostic-tests/laboratory-details.js'
@@ -72,6 +74,47 @@ const updateDiagnosticTestsItem = {
   }
 }
 
+const UPDATE_DIAGNOSTIC_TESTS_QUOTED = `‘${updateDiagnosticTestsItem.text}’`
+
+// Why the report cannot be submitted yet, by where the lab's latest
+// diagnostic tests are (see diagnostic-tests-gate.js)
+const DIAGNOSTIC_TESTS_BANNERS = {
+  [DIAGNOSTIC_TESTS_STATUS.NOT_SET_UP]: (reportTitle) => ({
+    heading: `You need to set up your diagnostic tests before you can submit a ‘${reportTitle}’.`,
+    text: `Select ${UPDATE_DIAGNOSTIC_TESTS_QUOTED} to tell us which qualifying tests your laboratory uses and their UKAS accreditation.`
+  }),
+  [DIAGNOSTIC_TESTS_STATUS.PROCESSING]: (reportTitle) => ({
+    heading: 'Your diagnostic tests are being processed.',
+    text: `You can submit a ‘${reportTitle}’ once they have been accepted. This usually takes a few minutes.`
+  }),
+  [DIAGNOSTIC_TESTS_STATUS.REJECTED]: () => ({
+    heading: 'Your diagnostic tests could not be accepted.',
+    text: `Select ${UPDATE_DIAGNOSTIC_TESTS_QUOTED} and submit them again.`
+  }),
+  [DIAGNOSTIC_TESTS_STATUS.UNAVAILABLE]: () => ({
+    heading: 'We cannot check your diagnostic tests at the moment.',
+    text: 'Try again later.'
+  })
+}
+
+/**
+ * The banner of a report type held back for the diagnostic tests, saying
+ * why, or null for one that is not.
+ * @param {import('@hapi/hapi').Request} request
+ * @param {{ title: string }} reportType - an entry of the report type registry
+ * @param {boolean} heldBack - the lab's latest diagnostic tests are not accepted
+ * @returns {Promise<{ heading: string, text: string } | null>}
+ */
+async function diagnosticTestsBannerOf(request, reportType, heldBack) {
+  if (!heldBack) {
+    return null
+  }
+
+  const status = await diagnosticTestsStatusOf(request)
+
+  return DIAGNOSTIC_TESTS_BANNERS[status](reportType.title)
+}
+
 /**
  * The first option when the user has a saved web form report: carry on with
  * it, described as on Submission Welcome
@@ -90,10 +133,10 @@ function continueWebFormItem(draft) {
  * The options offered: with a saved web form report, continuing it comes
  * first and the web form is offered as a new report. Updating the diagnostic
  * tests comes last for the report type they belong to, and is the only
- * option until the lab has defined them.
+ * option until the pipeline has accepted the lab's latest ones.
  * @param {{ code: string }} reportType - an entry of the report type registry
  * @param {object | null} draft - the saved report's form state, if any
- * @param {boolean} heldBack - the lab has not defined its diagnostic tests
+ * @param {boolean} heldBack - the lab's latest diagnostic tests are not accepted
  */
 function reportMethodItems(reportType, draft, heldBack) {
   if (heldBack) {
@@ -180,8 +223,10 @@ async function reportingPath(request, reportType, reportMethod) {
  * then offered as a new report, confirmed before it discards the saved one.
  * For the report type the diagnostic tests belong to, "Update your
  * diagnostic tests in use" opens the laboratory details page, the first step
- * of defining them. Until the lab has, it is the only option and a banner
- * says why (see src/server/routes/diagnostic-tests/diagnostic-tests-gate.js).
+ * of submitting them. Until the pipeline has accepted the lab's latest ones,
+ * it is the only option and a banner says why: they are not set up, are
+ * being processed, were rejected, or cannot be checked (see
+ * src/server/routes/diagnostic-tests/diagnostic-tests-gate.js).
  */
 export const reportMethodGetController = {
   async handler(request, h) {
@@ -200,7 +245,11 @@ export const reportMethodGetController = {
       pageTitle: 'How would you like to report?',
       formAction: howToReportPath(reportType),
       reportMethodItems: reportMethodItems(reportType, draft, heldBack),
-      awaitingDiagnosticTests: heldBack,
+      diagnosticTestsBanner: await diagnosticTestsBannerOf(
+        request,
+        reportType,
+        heldBack
+      ),
       webFormDraft: draft && {
         title: reportType.title,
         continueText: CONTINUE_WEB_FORM_TEXT,

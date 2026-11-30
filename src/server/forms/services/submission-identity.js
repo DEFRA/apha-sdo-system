@@ -12,7 +12,8 @@ import { labNameOf } from '#/server/auth/report-access.js'
  * Identity identifies the lab itself, so only an external user's record has
  * an `organisationUniqueId`. The session user keeps its own `organisationId`
  * (the Entra lab code or Customer Identity organisation ID), which keys the
- * lab's saved reports, submission history and diagnostic tests.
+ * lab's saved reports. The lab's submission history and diagnostic tests
+ * are kept and asked for by its name.
  * @param {{ provider?: string, id?: string, email?: string, organisationId?: string | null, organisationName?: string | null } | null} [user] - the session user
  * @param {{ labNames?: string[] }} [options] - configured lab names, see labNameOf
  */

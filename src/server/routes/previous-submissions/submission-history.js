@@ -4,13 +4,16 @@ import { submissionHistoryApi } from '#/server/services/submission-history-api.j
 import { pendingSubmissionsOf } from './pending-submissions.js'
 
 /**
- * The reports a lab has submitted: what the previous submissions page lists
- * and what Submission Welcome names as the last report submitted.
+ * The reports a lab has submitted, and its diagnostic tests: what the
+ * previous submissions page lists, what Submission Welcome names as the last
+ * report submitted, and whether the pipeline has accepted the lab's latest
+ * diagnostic tests (see src/server/routes/diagnostic-tests/diagnostic-tests-gate.js).
  *
  * They are read from the APHA SDO API (see
  * src/server/services/submission-history-api.js), which builds them from the
  * submission.json records delivered to the landing zone, newest first and a
- * page at a time, for one or more report types at once. The lab is asked for
+ * page at a time, for one or more submission types at once (see
+ * `submissionTypes` in src/server/forms/report-types.js). The lab is asked for
  * by its name, the `organisationId` of those records (see
  * submission-identity.js), so every report of the lab is listed, whoever
  * submitted it and from wherever. A report the lab has just submitted, which
@@ -268,16 +271,15 @@ async function readSubmissionPage(request, reportTypes, { page, pageSize }) {
 }
 
 /**
- * One page of the reports of the given report types the signed-in user's
- * lab has submitted, newest first, each with its entry of the report type
- * registry and its status (one of SUBMISSION_STATUS). The first page also
- * has the reports just submitted that belong on it and that the API does
- * not return yet (see withJustSubmitted). Empty
- * when the API is turned off, the user has no lab or no report type is
- * given. Each page is read once per request; a failure is logged and
- * thrown.
+ * One page of the submissions of the given types the signed-in user's lab
+ * has made, newest first, each with its entry of `submissionTypes` (as
+ * `reportType`) and its status (one of SUBMISSION_STATUS). The first page
+ * also has the submissions just made that belong on it and that the API
+ * does not return yet (see withJustSubmitted). Empty
+ * when the API is turned off, the user has no lab or no type is given.
+ * Each page is read once per request; a failure is logged and thrown.
  * @param {import('@hapi/hapi').Request} request
- * @param {{ code: string }[]} reportTypes - entries of the report type registry
+ * @param {{ code: string }[]} reportTypes - entries of submissionTypes (report types or the diagnostic tests)
  * @param {{ page?: number, pageSize?: number }} [paging]
  * @returns {Promise<{ submissions: { referenceNumber: string, reportType: object, reportMonthYear: string | null, submittedAt: string | null, fileName: string | null, status: string }[], page: number, hasNextPage: boolean }>}
  */

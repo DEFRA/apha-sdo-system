@@ -6,7 +6,11 @@ import {
   howToReportPath,
   reportTypesBySlug
 } from '#/server/forms/report-types.js'
-import { isHeldBackForDiagnosticTests } from '../diagnostic-tests/diagnostic-tests-gate.js'
+import {
+  DIAGNOSTIC_TESTS_STATUS,
+  diagnosticTestsStatusOf,
+  isHeldBackForDiagnosticTests
+} from '../diagnostic-tests/diagnostic-tests-gate.js'
 import { PREVIOUS_SUBMISSIONS_PATH } from '../previous-submissions/controller.js'
 import { getLatestSubmission } from '../previous-submissions/submission-history.js'
 
@@ -69,26 +73,35 @@ function submitReportText(title) {
 }
 
 /**
- * Whether every report type the user holds is held back until their lab has
- * defined its diagnostic tests. Holding none is not being held back.
+ * Whether the lab has nothing to look back at yet: every report type the
+ * user holds is held back for the diagnostic tests, and the lab has not
+ * submitted any. Holding none is not being held back. A lab whose tests are
+ * being processed, were rejected or cannot be checked has submitted them,
+ * so it is offered its history.
  * @param {import('@hapi/hapi').Request} request
  * @param {{ code: string }[]} allowedReportTypes - those the user's roles grant
  */
-async function isEveryReportTypeHeldBack(request, allowedReportTypes) {
+async function hasNothingSubmitted(request, allowedReportTypes) {
   const heldBack = await Promise.all(
     allowedReportTypes.map((reportType) =>
       isHeldBackForDiagnosticTests(request, reportType)
     )
   )
 
-  return heldBack.length > 0 && heldBack.every(Boolean)
+  return (
+    heldBack.length > 0 &&
+    heldBack.every(Boolean) &&
+    (await diagnosticTestsStatusOf(request)) ===
+      DIAGNOSTIC_TESTS_STATUS.NOT_SET_UP
+  )
 }
 
 /**
  * The radios a user sees: the report types they hold, then submission
  * history with the last report submitted. A user whose only report type is
- * held back has no history to look at yet, so their report type is the one
- * thing offered. Built per request because it depends on who is signed in.
+ * held back, and whose lab has not submitted its diagnostic tests, has no
+ * history to look at yet, so their report type is the one thing offered.
+ * Built per request because it depends on who is signed in.
  */
 async function buildSubmissionActionItems(request, allowedReportTypes) {
   const reportTypeItems = allowedReportTypes.map((reportType) => ({
@@ -100,7 +113,7 @@ async function buildSubmissionActionItems(request, allowedReportTypes) {
       : {})
   }))
 
-  if (await isEveryReportTypeHeldBack(request, allowedReportTypes)) {
+  if (await hasNothingSubmitted(request, allowedReportTypes)) {
     return reportTypeItems
   }
 

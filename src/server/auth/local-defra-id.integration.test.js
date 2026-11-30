@@ -4,13 +4,13 @@ import { config } from '#/config/config.js'
 import { createServer } from '#/server/server.js'
 import { clearDefraIdOidcConfigCache } from '#/server/auth/defra-id.js'
 
-// Animal Health Regulations is held back until the lab defines its tests
+// Animal Health Regulations is held back until the lab's diagnostic tests are accepted
 vi.mock(
   '#/server/routes/diagnostic-tests/lab-diagnostic-tests.js',
   async (importOriginal) =>
     (
       await import('#/test-helpers/lab-diagnostic-tests.js')
-    ).mockLabDiagnosticTestsDefined(importOriginal)
+    ).mockLabDiagnosticTestsAccepted(importOriginal)
 )
 
 function getCookieHeader(response, name) {

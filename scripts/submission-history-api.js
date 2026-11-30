@@ -1,8 +1,8 @@
 /**
  * Dev utility for checking the submission history API settings in .env.
  *
- *   npm run submissions:check                                    - "Test Lab 1", BR and AHR, page 1, 2 per page
- *   npm run submissions:check -- "APHA Weybridge" 5 BR,AHR,DT 2  - another lab, 5 per page, those processes, page 2
+ *   npm run submissions:check                                - "Test Lab 1", BR, AHR and DT, page 1, 2 per page
+ *   npm run submissions:check -- "APHA Weybridge" 5 BR,AHR 2 - another lab, 5 per page, those processes, page 2
  *
  * Asks for one page of the lab's submissions and prints a line per row
  * (SubmissionID, UploadReferenceNumber, SubmissionProcessName,
@@ -10,14 +10,14 @@
  * when it holds no rows. Runs whether SUBMISSION_HISTORY_API_ENABLED is on
  * or not.
  */
-import { reportTypes } from '../src/server/forms/report-types.js'
+import { submissionTypes } from '../src/server/forms/report-types.js'
 import { submissionHistoryApi } from '../src/server/services/submission-history-api.js'
 
 const laboratoryId = process.argv[2] || 'Test Lab 1'
 const pageSize = Number(process.argv[3]) || 2
 const processNames = process.argv[4]
   ? process.argv[4].split(',').map((name) => name.trim())
-  : reportTypes.map(({ code }) => code)
+  : submissionTypes.map(({ code }) => code)
 const page = Number(process.argv[5]) || 1
 
 console.log(

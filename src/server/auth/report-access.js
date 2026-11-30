@@ -1,4 +1,5 @@
 import {
+  diagnosticTestsSubmissionType,
   reportTypes,
   reportTypesByCode,
   reportTypesBySlug
@@ -385,6 +386,19 @@ export function canUpdateDiagnosticTests(user) {
     user,
     reportTypes.find((reportType) => reportType.code === 'AHR')
   )
+}
+
+/**
+ * What the user's lab has submitted that they may look back at: the report
+ * types they hold, in registry order, then the diagnostic tests when they
+ * may update them.
+ * @param {{ journeys?: string[] }} [user] - the session user profile
+ */
+export function getAllowedSubmissionTypes(user) {
+  return [
+    ...getAllowedReportTypes(user),
+    ...(canUpdateDiagnosticTests(user) ? [diagnosticTestsSubmissionType] : [])
+  ]
 }
 
 /**
