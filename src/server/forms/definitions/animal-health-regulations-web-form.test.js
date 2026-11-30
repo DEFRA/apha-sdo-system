@@ -132,7 +132,11 @@ describe('animal health regulations web form', () => {
     expect(reportDate).toEqual(
       expect.objectContaining({
         name: 'reportDate',
-        options: expect.objectContaining({ required: true })
+        options: expect.objectContaining({
+          required: true,
+          // 1 January 2021, the same minimum as the upload journey
+          earliestMonthYear: '2021-01'
+        })
       })
     )
   })

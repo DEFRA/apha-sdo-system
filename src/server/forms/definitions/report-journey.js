@@ -42,7 +42,7 @@ export const REPORT_SUBMISSION_GUIDANCE =
   '\n' +
   'We will contact you if we need more information.'
 
-function createPages({ ids, reportDateGuidance }) {
+function createPages({ ids, reportDateGuidance, earliestReportMonth }) {
   return [
     {
       id: ids.reportDatePage,
@@ -65,7 +65,8 @@ function createPages({ ids, reportDateGuidance }) {
           shortDescription: 'Month your report covers',
           hint: REPORT_DATE_HINT,
           options: {
-            required: true
+            required: true,
+            earliestMonthYear: earliestReportMonth
           },
           schema: {}
         }

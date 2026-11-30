@@ -6,9 +6,9 @@ const journeys = reportTypes.map((reportType) => ({
   ...createReportJourney(reportType)
 }))
 
-// Everything a report type is allowed to change, the report date guidance
-// included. Stripping these leaves the journey structure, which must be
-// identical for every report type.
+// Everything a report type is allowed to change: the report date guidance
+// and the earliest month a report may cover. Stripping these leaves the
+// journey structure, which must be identical for every report type.
 function structureOf({ metadata, definition }) {
   return {
     metadata: { ...metadata, id: undefined, slug: undefined, title: undefined },
@@ -18,12 +18,19 @@ function structureOf({ metadata, definition }) {
       pages: definition.pages.map((page) => ({
         ...page,
         id: undefined,
-        components: page.components?.map((component) => ({
-          ...component,
-          id: undefined,
-          hint: undefined,
-          content: page.path === '/report-date' ? undefined : component.content
-        }))
+        components: page.components?.map((component) => {
+          const options = { ...component.options }
+          delete options.earliestMonthYear
+
+          return {
+            ...component,
+            id: undefined,
+            hint: undefined,
+            options,
+            content:
+              page.path === '/report-date' ? undefined : component.content
+          }
+        })
       }))
     }
   }
@@ -137,6 +144,18 @@ describe('#createReportJourney', () => {
       )
     }
   )
+
+  test('Should refuse a report month before the earliest the report type allows', () => {
+    const earliestMonth = (slug) =>
+      journeyOf(slug)
+        .definition.pages.find((page) => page.path === '/report-date')
+        .components.find((component) => component.name === 'reportDate').options
+        .earliestMonthYear
+
+    // 1 January 1996 for bat rabies, 1 January 2021 for reportable diseases
+    expect(earliestMonth('bat-rabies')).toBe('1996-01')
+    expect(earliestMonth('animal-health-regulations')).toBe('2021-01')
+  })
 
   test('Should count bat rabies samples by when they were received, with no deadline', () => {
     const { content } = guidanceOf(
