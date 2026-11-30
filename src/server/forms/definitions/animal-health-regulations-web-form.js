@@ -182,7 +182,9 @@ export const definition = {
           shortDescription: 'Month your report covers',
           hint: 'For example, 08 2026',
           options: {
-            required: true
+            required: true,
+            // Same minimum as the upload journey: 1 January 2021
+            earliestMonthYear: reportType.earliestReportMonth
           },
           schema: {}
         }

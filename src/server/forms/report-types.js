@@ -17,6 +17,11 @@
  * `reportDateGuidance` is the Markdown above the report date question: what
  * the month covered means for that report type and how often it is reported.
  *
+ * `earliestReportMonth` is the minimum report date, as `YYYY-MM`. The forms
+ * engine checks it as `earliestMonthYear` and refuses an earlier month.
+ * Bat rabies (BR) starts at 1 January 1996. Reportable diseases monthly
+ * reports (AHR) start at 1 January 2021.
+ *
  * `kind` is the name shown as "Report type" on check your answers.
  *
  * `code` is the report type's identifier outside this service: it is the
@@ -43,6 +48,7 @@ export const reportTypes = [
     kind: 'Bat rabies report',
     welcomeHint:
       'Use this service to submit your monthly bat rabies reports. The information you provide helps monitor and manage health threats and disease in bat populations across the UK and the British Isles.',
+    earliestReportMonth: '1996-01',
     reportDateGuidance:
       'The month your report covers is the month in which your lab received the samples.\n' +
       '\n' +
@@ -66,6 +72,7 @@ export const reportTypes = [
     kind: 'Reportable diseases monthly report',
     welcomeHint:
       'Submit monthly disease reports using this service. Your reports help monitor animal health and support the management of disease threats across Great Britain.',
+    earliestReportMonth: '2021-01',
     reportDateGuidance:
       'The month your report covers is the month in which your lab tested the samples.\n' +
       '\n' +
