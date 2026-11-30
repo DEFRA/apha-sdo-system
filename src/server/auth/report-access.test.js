@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 import {
   canSubmitReportType,
   getAllowedReportTypes,
+  getAllowedSubmissionTypes,
   getDefraIdReportAccess,
   getReportAccess,
   labNameOf,
@@ -16,9 +17,11 @@ import {
   NO_ACCESS_REPORT_TYPE_FLASH_KEY
 } from './auth-constants.js'
 import {
+  diagnosticTestsSubmissionType,
   journeySlugsOf,
   reportTypes,
-  reportTypesBySlug
+  reportTypesBySlug,
+  submissionTypesByCode
 } from '#/server/forms/report-types.js'
 
 const batRabies = reportTypesBySlug.get('bat-rabies')
@@ -177,6 +180,36 @@ describe('getAllowedReportTypes', () => {
     expect(getAllowedReportTypes({ journeys: [] })).toEqual([])
     expect(getAllowedReportTypes({})).toEqual([])
     expect(getAllowedReportTypes(undefined)).toEqual([])
+  })
+})
+
+describe('getAllowedSubmissionTypes', () => {
+  test('adds the diagnostic tests, last, for a user who holds Animal Health Regulations', () => {
+    expect(getAllowedSubmissionTypes({ journeys: ['AHR'] })).toEqual([
+      ahr,
+      diagnosticTestsSubmissionType
+    ])
+    expect(getAllowedSubmissionTypes({ journeys: ['BR', 'AHR'] })).toEqual([
+      batRabies,
+      ahr,
+      diagnosticTestsSubmissionType
+    ])
+  })
+
+  test('leaves them out for a user who does not', () => {
+    expect(getAllowedSubmissionTypes({ journeys: ['BR'] })).toEqual([batRabies])
+    expect(getAllowedSubmissionTypes({ journeys: [] })).toEqual([])
+    expect(getAllowedSubmissionTypes(undefined)).toEqual([])
+  })
+})
+
+describe('submissionTypesByCode', () => {
+  test('resolves every report type and the diagnostic tests by code', () => {
+    expect([...submissionTypesByCode.keys()]).toEqual(['BR', 'AHR', 'DT'])
+    expect(submissionTypesByCode.get('DT')).toBe(diagnosticTestsSubmissionType)
+    expect(reportTypesBySlug.has(diagnosticTestsSubmissionType.slug)).toBe(
+      false
+    )
   })
 })
 

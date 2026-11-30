@@ -156,10 +156,35 @@ describe('#pendingSubmissions', () => {
     expect(await pendingSubmissionsOf(request, 'Test Lab 1')).toEqual([])
   })
 
+  test('Should keep a diagnostic tests declaration, which the history lists too', async () => {
+    const request = createRequest()
+
+    await recordPendingSubmission(
+      request,
+      record({
+        referenceNumber: 'DT1-AAA-111',
+        form: 'diagnostic-tests',
+        processName: 'DT',
+        fileName: 'DT1-AAA-111-diagnostic-tests.xlsx',
+        reportMonthYear: 'November 2026'
+      })
+    )
+
+    expect(await pendingSubmissionsOf(request, 'Test Lab 1')).toEqual([
+      {
+        referenceNumber: 'DT1-AAA-111',
+        processName: 'DT',
+        reportMonthYear: 'November 2026',
+        submittedAt: '2026-11-25T10:00:00.000Z',
+        fileName: 'DT1-AAA-111-diagnostic-tests.xlsx'
+      }
+    ])
+  })
+
   test.each([
     ['without a lab', { organisationId: null }],
-    ['of no report type', { processName: null }],
-    ['of the diagnostic tests', { processName: 'DT' }]
+    ['of nothing the history lists', { processName: null }],
+    ['of an unknown process', { processName: 'XYZ' }]
   ])('Should not keep a record %s', async (_case, overrides) => {
     const request = createRequest()
 

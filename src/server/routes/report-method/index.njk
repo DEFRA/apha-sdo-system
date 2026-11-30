@@ -21,12 +21,13 @@
 
   <div class="govuk-grid-row">
     <div class="govuk-grid-column-full">
-      {# A lab's first step: the report cannot be submitted until its
-         diagnostic tests are defined, the only option offered below #}
-      {% if awaitingDiagnosticTests %}
+      {# The report cannot be submitted until the pipeline has accepted the
+         lab's latest diagnostic tests; updating them is the only option
+         offered below #}
+      {% if diagnosticTestsBanner %}
         {% set diagnosticTestsBannerHtml %}
-          <p class="govuk-notification-banner__heading">You need to set up your diagnostic tests before you can submit a ‘Reportable diseases monthly report’.</p>
-          <p class="govuk-body">Select ‘Update your diagnostic tests in use’ to tell us which qualifying tests your laboratory uses and their UKAS accreditation.</p>
+          <p class="govuk-notification-banner__heading">{{ diagnosticTestsBanner.heading }}</p>
+          <p class="govuk-body">{{ diagnosticTestsBanner.text }}</p>
         {% endset %}
         <div class="app-notification-banner-full-width">
           {{ govukNotificationBanner({

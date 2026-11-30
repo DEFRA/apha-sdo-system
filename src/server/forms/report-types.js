@@ -113,3 +113,31 @@ export const reportTypesBySlug = new Map(
 export const reportTypesByCode = new Map(
   reportTypes.map((reportType) => [reportType.code, reportType])
 )
+
+/**
+ * A lab's diagnostic tests declaration (see src/server/routes/diagnostic-tests)
+ * as its submission history lists it. It is not a report type: it has no
+ * forms-engine journey and is not offered on Submission Welcome. Its record
+ * is delivered like a report's, with `slug` as its `form` and `code` as its
+ * `processName`. `history` names its tab, heading and empty text on the
+ * previous submissions page, which the report types derive from `title`.
+ */
+export const diagnosticTestsSubmissionType = {
+  slug: 'diagnostic-tests',
+  code: 'DT',
+  title: 'Diagnostic tests',
+  history: {
+    heading: 'Diagnostic tests',
+    emptyText: 'You have not submitted any diagnostic tests yet.'
+  }
+}
+
+/**
+ * Everything a lab submits that its submission history lists: the report
+ * types, then the diagnostic tests.
+ */
+export const submissionTypes = [...reportTypes, diagnosticTestsSubmissionType]
+
+export const submissionTypesByCode = new Map(
+  submissionTypes.map((submissionType) => [submissionType.code, submissionType])
+)

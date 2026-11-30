@@ -1,5 +1,6 @@
 import { config } from '#/config/config.js'
 import { uploadSubmissionJson } from '#/server/forms/services/output-service.js'
+import { recordPendingSubmission } from '#/server/routes/previous-submissions/pending-submissions.js'
 import { azureStorageService } from '#/server/upload/services/azure-storage-service.js'
 import { XLSX_CONTENT_TYPE } from './diagnostic-tests-workbook.js'
 
@@ -10,19 +11,22 @@ import { XLSX_CONTENT_TYPE } from './diagnostic-tests-workbook.js'
  * to the Azure container as {referenceNumber}/{fileName}, the name the
  * record carries, and the record alongside it as
  * {referenceNumber}/submission.json. The workbook goes first, so a record is
- * never written without the file it names. When Azure storage is not
- * enabled, the submission is only logged.
+ * never written without the file it names. Once delivered, it is kept as
+ * just submitted for the lab's submission history until the API returns it
+ * (see src/server/routes/previous-submissions/pending-submissions.js). When
+ * Azure storage is not enabled, the submission is only logged.
  * @param {object} options
+ * @param {import('@hapi/hapi').Request} options.request
  * @param {{ referenceNumber: string, fileName: string }} options.submission - the record (see buildDiagnosticTestsSubmission)
  * @param {Buffer} options.workbook - the filled-in workbook (see buildDiagnosticTestsWorkbook)
- * @param {{ info: Function }} options.logger - the request logger
  */
 export async function deliverDiagnosticTestsSubmission({
+  request,
   submission,
-  workbook,
-  logger
+  workbook
 }) {
   const { referenceNumber, fileName } = submission
+  const { logger } = request
 
   logger.info({ submission }, 'Diagnostic tests submission received')
 
@@ -48,4 +52,6 @@ export async function deliverDiagnosticTestsSubmission({
     { referenceNumber, fileName },
     'Submission delivered to Azure Blob Storage'
   )
+
+  await recordPendingSubmission(request, submission)
 }

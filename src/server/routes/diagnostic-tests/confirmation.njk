@@ -1,8 +1,8 @@
 {#
   Shown once a lab's diagnostic tests are submitted. Laid out like the
   report journeys' confirmation (the forms engine's confirmation view), with
-  a way back to Submission Welcome so a lab setting up its tests for the
-  first time can carry on to its reports.
+  when its reports can be submitted, and a way back to Submission Welcome so
+  the lab can carry on to them.
 #}
 {% extends 'layouts/page.njk' %}
 
@@ -17,6 +17,7 @@
         titleText: pageTitle,
         html: "Your reference number<br><strong>" + (referenceNumber | escape) + "</strong>"
       }) }}
+      <p class="govuk-body">{{ reportingGuidance }}</p>
       <p class="govuk-body">{{ submissionGuidance }}</p>
       <p class="govuk-body">
         <a href="{{ submissionWelcomePath }}" class="govuk-link govuk-link--no-visited-state">Return to the welcome page</a>

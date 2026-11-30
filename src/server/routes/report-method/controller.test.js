@@ -1,19 +1,25 @@
 import { createServer } from '#/server/server.js'
+import { config } from '#/config/config.js'
 import { statusCodes } from '#/server/common/constants/status-codes.js'
 import { AUTH_PATHS } from '#/server/auth/auth-constants.js'
 import {
+  diagnosticTestsSubmissionType,
   howToReportPath,
   reportTypesBySlug
 } from '#/server/forms/report-types.js'
-import { DEFINED_LAB_DIAGNOSTIC_TESTS } from '#/test-helpers/lab-diagnostic-tests.js'
+import { ACCEPTED_LAB_DIAGNOSTIC_TESTS_RECORD } from '#/test-helpers/lab-diagnostic-tests.js'
 import {
   dropWebFormDraft,
   readWebFormDraft,
   saveWebFormDraft
 } from '#/test-helpers/web-form-draft.js'
 import { buildState } from '#/test-helpers/web-form-model.js'
-import { getLabDiagnosticTests } from '../diagnostic-tests/lab-diagnostic-tests.js'
+import { getLabDiagnosticTestsRecord } from '../diagnostic-tests/lab-diagnostic-tests.js'
 import { LABORATORY_DETAILS_PATH } from '../diagnostic-tests/laboratory-details.js'
+import {
+  SUBMISSION_STATUS,
+  getSubmissionPage
+} from '../previous-submissions/submission-history.js'
 import {
   CONTINUE_SAVED_TEXT,
   CONTINUE_WEB_FORM_TEXT,
@@ -23,13 +29,20 @@ import {
   startNewWebFormPath
 } from './controller.js'
 
-// Animal Health Regulations is held back until the lab defines its tests
+// Animal Health Regulations is held back until the lab's diagnostic tests are accepted
 vi.mock(
   '#/server/routes/diagnostic-tests/lab-diagnostic-tests.js',
   async (importOriginal) =>
     (
       await import('#/test-helpers/lab-diagnostic-tests.js')
-    ).mockLabDiagnosticTestsDefined(importOriginal)
+    ).mockLabDiagnosticTestsAccepted(importOriginal)
+)
+vi.mock(
+  '#/server/routes/previous-submissions/submission-history.js',
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    getSubmissionPage: vi.fn()
+  })
 )
 
 const ahr = reportTypesBySlug.get('animal-health-regulations')
@@ -595,15 +608,17 @@ describe('report method routes', () => {
     })
   })
 
-  describe('before the lab has defined its diagnostic tests', () => {
+  describe('before the lab has submitted its diagnostic tests', () => {
     const user = auth.credentials.user
 
     beforeEach(() => {
-      getLabDiagnosticTests.mockResolvedValue(null)
+      getLabDiagnosticTestsRecord.mockResolvedValue(null)
     })
 
     afterEach(() => {
-      getLabDiagnosticTests.mockResolvedValue(DEFINED_LAB_DIAGNOSTIC_TESTS)
+      getLabDiagnosticTestsRecord.mockResolvedValue(
+        ACCEPTED_LAB_DIAGNOSTIC_TESTS_RECORD
+      )
     })
 
     test('Should say why, and only offer updating the diagnostic tests', async () => {
@@ -664,8 +679,10 @@ describe('report method routes', () => {
       }
     })
 
-    test('Should not show the diagnostic tests banner once they are defined', async () => {
-      getLabDiagnosticTests.mockResolvedValue(DEFINED_LAB_DIAGNOSTIC_TESTS)
+    test('Should not show the diagnostic tests banner once they are accepted', async () => {
+      getLabDiagnosticTestsRecord.mockResolvedValue(
+        ACCEPTED_LAB_DIAGNOSTIC_TESTS_RECORD
+      )
 
       const { result } = await get(HOW_TO_REPORT)
 
@@ -716,6 +733,111 @@ describe('report method routes', () => {
 
       expect(statusCode).toBe(statusCodes.redirect)
       expect(headers.location).toBe(HOW_TO_REPORT)
+    })
+  })
+
+  describe('until the pipeline accepts the latest diagnostic tests', () => {
+    // Submitted, not accepted yet, so the gate asks the submission history
+    const submitted = {
+      referenceNumber: 'DT2-NEW-222',
+      submittedAt: '2026-11-30T10:00:00.000Z',
+      accepted: false
+    }
+    const apiEnabled = config.get('submissionHistoryApi.enabled')
+
+    function historyWith(status) {
+      getSubmissionPage.mockResolvedValue({
+        submissions: [
+          {
+            referenceNumber: submitted.referenceNumber,
+            reportType: diagnosticTestsSubmissionType,
+            reportMonthYear: 'November 2026',
+            submittedAt: submitted.submittedAt,
+            fileName: null,
+            status
+          }
+        ],
+        page: 1,
+        hasNextPage: false
+      })
+    }
+
+    beforeEach(() => {
+      config.set('submissionHistoryApi.enabled', true)
+      getLabDiagnosticTestsRecord.mockResolvedValue(submitted)
+    })
+
+    afterEach(() => {
+      config.set('submissionHistoryApi.enabled', apiEnabled)
+      getLabDiagnosticTestsRecord.mockResolvedValue(
+        ACCEPTED_LAB_DIAGNOSTIC_TESTS_RECORD
+      )
+    })
+
+    test.each([
+      [
+        'being processed',
+        () => historyWith(SUBMISSION_STATUS.PROCESSING),
+        'Your diagnostic tests are being processed.',
+        'You can submit a ‘Reportable diseases monthly report’ once they have been accepted. This usually takes a few minutes.'
+      ],
+      [
+        'rejected',
+        () => historyWith(SUBMISSION_STATUS.REJECTED),
+        'Your diagnostic tests could not be accepted.',
+        'Select ‘Update your diagnostic tests in use’ and submit them again.'
+      ],
+      [
+        'unavailable',
+        () =>
+          getSubmissionPage.mockRejectedValue(
+            new Error('Submission history API responded 500')
+          ),
+        'We cannot check your diagnostic tests at the moment.',
+        'Try again later.'
+      ]
+    ])(
+      'Should say when they are %s, and only offer updating them',
+      async (_case, arrange, heading, text) => {
+        arrange()
+
+        const { result, statusCode } = await get(HOW_TO_REPORT)
+
+        expect(statusCode).toBe(statusCodes.ok)
+        expect(result).toEqual(
+          expect.stringContaining(
+            `<p class="govuk-notification-banner__heading">${heading}</p>`
+          )
+        )
+        expect(result).toEqual(
+          expect.stringContaining(`<p class="govuk-body">${text}</p>`)
+        )
+        expect(result).not.toEqual(
+          expect.stringContaining(DIAGNOSTIC_TESTS_BANNER_HEADING)
+        )
+        expect(result).toEqual(
+          expect.stringContaining(
+            valueOf(REPORT_METHOD.UPDATE_DIAGNOSTIC_TESTS)
+          )
+        )
+        expect(radioCount(result)).toBe(1)
+      }
+    )
+
+    test('Should offer reporting once they are accepted', async () => {
+      historyWith(SUBMISSION_STATUS.ACCEPTED)
+
+      const { result } = await get(HOW_TO_REPORT)
+
+      expect(result).not.toEqual(
+        expect.stringContaining('govuk-notification-banner__heading')
+      )
+      expect(result).toEqual(
+        expect.stringContaining(valueOf(REPORT_METHOD.FILE_UPLOAD))
+      )
+      expect(result).toEqual(
+        expect.stringContaining(valueOf(REPORT_METHOD.WEB_FORM))
+      )
     })
   })
 })

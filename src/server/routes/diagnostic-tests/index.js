@@ -16,8 +16,9 @@ import { registerLabDiagnosticTestsStore } from './lab-diagnostic-tests.js'
  * Sets up the protected diagnostic tests screens: /diagnostic-tests/laboratory-details,
  * where a lab gives its address and UKAS accreditation number, then
  * /diagnostic-tests, where it defines the qualifying tests it uses and their
- * accreditation, and the confirmation shown once both are submitted. Reached
- * from Submission Welcome. The default session strategy applies, so it
+ * accreditation, and the confirmation shown once both are submitted, and the
+ * cache each lab's latest submission is kept in (see lab-diagnostic-tests.js).
+ * Reached from Submission Welcome. The default session strategy applies, so it
  * needs a signed-in user; it is not a report journey, so no report role is
  * required.
  */

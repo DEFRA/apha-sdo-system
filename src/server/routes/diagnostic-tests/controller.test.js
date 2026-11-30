@@ -431,20 +431,26 @@ describe('diagnostic tests routes', () => {
     await server.stop({ timeout: 0 })
   })
 
-  beforeEach(() => {
+  beforeEach(async () => {
     infoLogs = []
     config.set('azure.storage.enabled', false)
     azureStorageService.uploadFile.mockResolvedValue({ success: true })
+    await server.app.labDiagnosticTests.drop('Test Lab 1')
+    await server.app.labDiagnosticTests.drop('Test Lab 2')
   })
+
+  // The lab's latest diagnostic tests submission, as the store keeps it
+  function keptForLab(lab = 'Test Lab 1') {
+    return server.app.labDiagnosticTests.get(lab)
+  }
 
   afterEach(() => {
     config.set('azure.storage.enabled', false)
   })
 
   /**
-   * The cookies a browser would hold across requests: the CSRF crumb, the
-   * session holding the laboratory details and the confirmation, and the
-   * lab's diagnostic tests and laboratory details.
+   * The cookies a browser would hold across requests: the CSRF crumb and the
+   * session holding the laboratory details and the confirmation.
    */
   function cookieJar() {
     const cookies = new Map()
@@ -944,10 +950,26 @@ describe('diagnostic tests routes', () => {
 
       expect(statusCode).toBe(statusCodes.seeOther)
       expect(headers.location).toBe(DIAGNOSTIC_TESTS_CONFIRMATION_PATH)
-      expect(jar.get('diagnosticTests')).toEqual(expect.any(String))
-      expect(jar.get('laboratoryDetails')).toEqual(expect.any(String))
+      expect(jar.get('diagnosticTests')).toBeUndefined()
+      expect(jar.get('laboratoryDetails')).toBeUndefined()
 
       const [submission, ...others] = loggedSubmissions()
+
+      // Kept by the lab's name, not accepted yet, so Animal Health
+      // Regulations reports are held back until the pipeline accepts it
+      expect(await keptForLab()).toEqual({
+        referenceNumber: submission.referenceNumber,
+        submittedAt: submission.submittedAt,
+        accepted: false,
+        tests: { 'mycoplasma-pcr': 'Yes', 'bhv-fat': 'Unknown' },
+        laboratoryDetails: {
+          addressLine1: 'Y Buarth',
+          townOrCity: 'Aberystwyth',
+          county: 'Ceredigion',
+          postcode: 'SY23 1ND',
+          ukasAccreditationNumber: '9934'
+        }
+      })
 
       expect(others).toEqual([])
       expect(submission).toEqual({
@@ -1076,8 +1098,7 @@ describe('diagnostic tests routes', () => {
       // The workbook goes first, so the record was never written
       expect(azureStorageService.uploadFile).toHaveBeenCalledTimes(1)
       expect(azureStorageService.uploadFile.mock.calls[0][2].type).toBe('file')
-      expect(jar.get('diagnosticTests')).toBeUndefined()
-      expect(jar.get('laboratoryDetails')).toBeUndefined()
+      expect(await keptForLab()).toBeNull()
 
       const confirmation = await getConfirmation(auth, jar)
 
@@ -1104,8 +1125,7 @@ describe('diagnostic tests routes', () => {
 
       expect(statusCode).toBe(statusCodes.internalServerError)
       expect(azureStorageService.uploadFile).toHaveBeenCalledTimes(2)
-      expect(jar.get('diagnosticTests')).toBeUndefined()
-      expect(jar.get('laboratoryDetails')).toBeUndefined()
+      expect(await keptForLab()).toBeNull()
     })
 
     test('Should send the user back to the laboratory details page, delivering nothing, when the session no longer holds them', async () => {
@@ -1126,7 +1146,7 @@ describe('diagnostic tests routes', () => {
       expect(statusCode).toBe(statusCodes.seeOther)
       expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
       expect(loggedSubmissions()).toEqual([])
-      expect(jar.get('diagnosticTests')).toBeUndefined()
+      expect(await keptForLab()).toBeNull()
     })
 
     test('Should start the next update from the laboratory details page', async () => {
@@ -1182,7 +1202,7 @@ describe('diagnostic tests routes', () => {
       expect(result).not.toEqual(expect.stringContaining('Thank you'))
       expect(result).toEqual(
         expect.stringContaining(
-          '<p class="govuk-body">We will contact you if we need more information.</p>'
+          '<p class="govuk-body">You can submit a ‘Reportable diseases monthly report’ once your diagnostic tests have been accepted. This usually takes a few minutes.</p>\n      <p class="govuk-body">We will contact you if we need more information.</p>'
         )
       )
       expect(result).toEqual(

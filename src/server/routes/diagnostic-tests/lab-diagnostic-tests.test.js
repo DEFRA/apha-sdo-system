@@ -1,14 +1,15 @@
+import { config } from '#/config/config.js'
 import {
   getLabDetails,
   getLabDiagnosticTests,
-  registerLabDiagnosticTestsStore,
-  saveLabDetails,
-  saveLabDiagnosticTests
+  getLabDiagnosticTestsRecord,
+  markLabDiagnosticTestsAccepted,
+  recordLabDiagnosticTests,
+  registerLabDiagnosticTestsStore
 } from './lab-diagnostic-tests.js'
 import { testsByKey } from './qualifying-tests.js'
 
-const COOKIE_NAME = 'diagnosticTests'
-const LABORATORY_DETAILS_COOKIE_NAME = 'laboratoryDetails'
+const ONE_YEAR_MS = 31536000000
 
 const LABORATORY_DETAILS = {
   addressLine1: 'Y Buarth',
@@ -19,7 +20,7 @@ const LABORATORY_DETAILS = {
   ukasAccreditationNumber: '9934'
 }
 
-// The same details as the cookie keeps them: blank fields left out
+// The same details as the record keeps them: blank fields left out
 const STORED_LABORATORY_DETAILS = {
   addressLine1: 'Y Buarth',
   townOrCity: 'Aberystwyth',
@@ -31,134 +32,80 @@ const STORED_LABORATORY_DETAILS = {
 const mycoplasmaPcr = testsByKey.get('mycoplasma-pcr')
 const bhvFat = testsByKey.get('bhv-fat')
 
+const SUBMISSION = {
+  referenceNumber: 'DT1-AAA-111',
+  submittedAt: '2026-11-30T10:00:00.000Z'
+}
+
 /**
- * A request from a user of the given lab, carrying the given cookie values
+ * A cache policy that keeps what it is given, as catbox does
  */
-function createRequest({ lab = 'TestLab1', cookie, detailsCookie } = {}) {
+function createCache() {
+  const values = new Map()
+
+  return {
+    values,
+    get: vi.fn(async (key) => values.get(key) ?? null),
+    set: vi.fn(async (key, value) => {
+      values.set(key, structuredClone(value))
+    })
+  }
+}
+
+/**
+ * A request from a user of the given lab (the Entra lab code, read as the
+ * lab's name), served by an instance sharing the given cache
+ */
+function createRequest({ lab = 'TestLab1', cache = createCache() } = {}) {
   return {
     auth: { credentials: { user: { id: 'user-id', organisationId: lab } } },
-    state: {
-      ...(cookie === undefined ? {} : { [COOKIE_NAME]: cookie }),
-      ...(detailsCookie === undefined
-        ? {}
-        : { [LABORATORY_DETAILS_COOKIE_NAME]: detailsCookie })
-    },
+    server: { app: { labDiagnosticTests: cache } },
+    logger: { warn: vi.fn(), error: vi.fn() },
     app: {}
   }
 }
 
-function createToolkit() {
-  return { state: vi.fn() }
-}
-
-// What the store wrote to the cookie
-function writtenCookie(h, cookieName = COOKIE_NAME) {
-  expect(h.state).toHaveBeenCalledTimes(1)
-
-  const [name, value] = h.state.mock.calls[0]
-
-  expect(name).toBe(cookieName)
-
-  return value
-}
-
 describe('lab diagnostic tests store', () => {
-  describe('getLabDiagnosticTests', () => {
-    test('Should read never defined without the cookie', async () => {
-      expect(await getLabDiagnosticTests(createRequest())).toBeNull()
+  test("Should keep each lab's record in a segment of the shared cache for a year", () => {
+    const policy = createCache()
+    const server = { app: {}, cache: vi.fn().mockReturnValue(policy) }
+
+    registerLabDiagnosticTestsStore(server)
+
+    expect(server.cache).toHaveBeenCalledWith({
+      cache: config.get('session.cache.name'),
+      segment: 'labDiagnosticTests',
+      expiresIn: ONE_YEAR_MS
     })
-
-    test('Should read never defined for a lab the cookie does not hold', async () => {
-      const request = createRequest({
-        lab: 'TestLab2',
-        cookie: [['TestLab1', { 'bhv-fat': 'Yes' }]]
-      })
-
-      expect(await getLabDiagnosticTests(request)).toBeNull()
-    })
-
-    test("Should read the lab's tests in catalogue order, whatever order they were kept in", async () => {
-      const request = createRequest({
-        cookie: [['TestLab1', { 'bhv-fat': 'No', 'mycoplasma-pcr': 'Yes' }]]
-      })
-
-      expect(await getLabDiagnosticTests(request)).toEqual([
-        { test: mycoplasmaPcr, accreditation: 'Yes' },
-        { test: bhvFat, accreditation: 'No' }
-      ])
-    })
-
-    test('Should drop tests no longer in the catalogue and accreditations no longer offered', async () => {
-      const request = createRequest({
-        cookie: [
-          [
-            'TestLab1',
-            {
-              'bhv-fat': 'Yes',
-              'retired-test': 'Yes',
-              'mycoplasma-pcr': 'Not applicable'
-            }
-          ]
-        ]
-      })
-
-      expect(await getLabDiagnosticTests(request)).toEqual([
-        { test: bhvFat, accreditation: 'Yes' }
-      ])
-    })
-
-    test('Should read never defined when nothing usable is left', async () => {
-      const request = createRequest({
-        cookie: [['TestLab1', { 'retired-test': 'Yes' }]]
-      })
-
-      expect(await getLabDiagnosticTests(request)).toBeNull()
-    })
-
-    test.each([
-      ['a string', 'TestLab1'],
-      ['an object keyed by lab', { TestLab1: { 'bhv-fat': 'Yes' } }],
-      ['entries that are not pairs', ['TestLab1', { 'bhv-fat': 'Yes' }]],
-      ['a pair without tests', [['TestLab1', ['bhv-fat']]]],
-      ['a pair without a lab', [[42, { 'bhv-fat': 'Yes' }]]]
-    ])('Should read never defined from %s', async (_description, cookie) => {
-      expect(await getLabDiagnosticTests(createRequest({ cookie }))).toBeNull()
-    })
-
-    test('Should read never defined for a user without a lab', async () => {
-      const request = createRequest({
-        lab: null,
-        cookie: [['TestLab1', { 'bhv-fat': 'Yes' }]]
-      })
-
-      expect(await getLabDiagnosticTests(request)).toBeNull()
-    })
-
-    test('Should read once per request', async () => {
-      const request = createRequest({
-        cookie: [['TestLab1', { 'bhv-fat': 'Yes' }]]
-      })
-      const first = await getLabDiagnosticTests(request)
-
-      request.state[COOKIE_NAME] = []
-
-      expect(await getLabDiagnosticTests(request)).toBe(first)
-    })
+    expect(server.app.labDiagnosticTests).toBe(policy)
   })
 
-  describe('saveLabDiagnosticTests', () => {
+  describe('recordLabDiagnosticTests', () => {
     const selections = [
       { test: mycoplasmaPcr, accreditation: 'Yes' },
       { test: bhvFat, accreditation: 'Unknown' }
     ]
 
-    test("Should keep the lab's tests by test key", async () => {
-      const h = createToolkit()
+    test("Should keep the submission under the lab's name, not accepted yet, with its tests by key and its details", async () => {
+      const cache = createCache()
 
-      await saveLabDiagnosticTests(createRequest(), h, selections)
+      await recordLabDiagnosticTests(createRequest({ cache }), {
+        submission: SUBMISSION,
+        selections,
+        laboratoryDetails: LABORATORY_DETAILS
+      })
 
-      expect(writtenCookie(h)).toEqual([
-        ['TestLab1', { 'mycoplasma-pcr': 'Yes', 'bhv-fat': 'Unknown' }]
+      expect([...cache.values]).toEqual([
+        [
+          'Test Lab 1',
+          {
+            referenceNumber: 'DT1-AAA-111',
+            submittedAt: '2026-11-30T10:00:00.000Z',
+            accepted: false,
+            tests: { 'mycoplasma-pcr': 'Yes', 'bhv-fat': 'Unknown' },
+            laboratoryDetails: STORED_LABORATORY_DETAILS
+          }
+        ]
       ])
     })
 
@@ -167,106 +114,211 @@ describe('lab diagnostic tests store', () => {
 
       expect(await getLabDiagnosticTests(request)).toBeNull()
 
-      await saveLabDiagnosticTests(request, createToolkit(), selections)
+      await recordLabDiagnosticTests(request, {
+        submission: SUBMISSION,
+        selections,
+        laboratoryDetails: LABORATORY_DETAILS
+      })
 
       expect(await getLabDiagnosticTests(request)).toEqual(selections)
+      expect(await getLabDetails(request)).toEqual(LABORATORY_DETAILS)
     })
 
-    test('Should be read back by a later request carrying the cookie', async () => {
-      const h = createToolkit()
+    test('Should be read back by every user of the lab, whoever submitted it', async () => {
+      const cache = createCache()
 
-      await saveLabDiagnosticTests(createRequest(), h, selections)
+      await recordLabDiagnosticTests(createRequest({ cache }), {
+        submission: SUBMISSION,
+        selections,
+        laboratoryDetails: LABORATORY_DETAILS
+      })
 
+      const anotherUser = createRequest({ cache })
+
+      expect(await getLabDiagnosticTests(anotherUser)).toEqual(selections)
+      expect(await getLabDetails(anotherUser)).toEqual(LABORATORY_DETAILS)
       expect(
-        await getLabDiagnosticTests(createRequest({ cookie: writtenCookie(h) }))
-      ).toEqual(selections)
+        await getLabDiagnosticTests(createRequest({ cache, lab: 'TestLab2' }))
+      ).toBeNull()
     })
 
-    test("Should replace the lab's tests and put it first, keeping other labs", async () => {
-      const h = createToolkit()
+    test('Should replace an accepted submission with the new one, not accepted yet', async () => {
+      const cache = createCache()
 
-      await saveLabDiagnosticTests(
-        createRequest({
-          cookie: [
-            ['TestLab2', { 'bhv-fat': 'No' }],
-            ['TestLab1', { 'bhv-fat': 'Yes' }]
-          ]
-        }),
-        h,
-        [{ test: mycoplasmaPcr, accreditation: 'No' }]
+      cache.values.set('Test Lab 1', {
+        referenceNumber: 'OLD-REF',
+        accepted: true,
+        tests: { 'bhv-fat': 'Yes' }
+      })
+
+      await recordLabDiagnosticTests(createRequest({ cache }), {
+        submission: SUBMISSION,
+        selections: [{ test: mycoplasmaPcr, accreditation: 'No' }],
+        laboratoryDetails: LABORATORY_DETAILS
+      })
+
+      expect(cache.values.get('Test Lab 1')).toEqual(
+        expect.objectContaining({
+          referenceNumber: 'DT1-AAA-111',
+          accepted: false,
+          tests: { 'mycoplasma-pcr': 'No' }
+        })
       )
-
-      expect(writtenCookie(h)).toEqual([
-        ['TestLab1', { 'mycoplasma-pcr': 'No' }],
-        ['TestLab2', { 'bhv-fat': 'No' }]
-      ])
-    })
-
-    test('Should forget the least recently saved lab beyond two', async () => {
-      const h = createToolkit()
-
-      await saveLabDiagnosticTests(
-        createRequest({
-          lab: 'TestLab3',
-          cookie: [
-            ['TestLab1', { 'bhv-fat': 'Yes' }],
-            ['TestLab2', { 'bhv-fat': 'No' }]
-          ]
-        }),
-        h,
-        selections
-      )
-
-      expect(writtenCookie(h).map(([lab]) => lab)).toEqual([
-        'TestLab3',
-        'TestLab1'
-      ])
     })
 
     test('Should keep nothing for a user without a lab', async () => {
-      const h = createToolkit()
-      const request = createRequest({ lab: null })
+      const cache = createCache()
+      const request = createRequest({ cache, lab: null })
 
-      await saveLabDiagnosticTests(request, h, selections)
+      await recordLabDiagnosticTests(request, {
+        submission: SUBMISSION,
+        selections,
+        laboratoryDetails: LABORATORY_DETAILS
+      })
 
-      expect(h.state).not.toHaveBeenCalled()
+      expect(cache.set).not.toHaveBeenCalled()
       expect(await getLabDiagnosticTests(request)).toBeNull()
+    })
+
+    test('Should log, not throw, when it cannot be kept', async () => {
+      const cache = createCache()
+      const failure = new Error('Redis unavailable')
+      cache.set.mockRejectedValue(failure)
+      const request = createRequest({ cache })
+
+      await expect(
+        recordLabDiagnosticTests(request, {
+          submission: SUBMISSION,
+          selections,
+          laboratoryDetails: LABORATORY_DETAILS
+        })
+      ).resolves.toBeUndefined()
+      expect(request.logger.error).toHaveBeenCalledWith(
+        { err: failure, referenceNumber: 'DT1-AAA-111' },
+        "The lab's diagnostic tests could not be kept"
+      )
+    })
+  })
+
+  describe('getLabDiagnosticTestsRecord', () => {
+    test('Should read nothing when nothing is kept, or without a cache', async () => {
+      expect(await getLabDiagnosticTestsRecord(createRequest())).toBeNull()
+      expect(
+        await getLabDiagnosticTestsRecord({ ...createRequest(), server: {} })
+      ).toBeNull()
+    })
+
+    test.each([
+      ['a string', 'DT1-AAA-111'],
+      ['a list', [{ referenceNumber: 'DT1-AAA-111' }]],
+      ['a record without a reference', { accepted: true }]
+    ])('Should read nothing from %s', async (_description, value) => {
+      const cache = createCache()
+
+      cache.values.set('Test Lab 1', value)
+
+      expect(
+        await getLabDiagnosticTestsRecord(createRequest({ cache }))
+      ).toBeNull()
+    })
+
+    test('Should read once per request', async () => {
+      const cache = createCache()
+      const request = createRequest({ cache })
+
+      cache.values.set('Test Lab 1', { referenceNumber: 'DT1-AAA-111' })
+
+      const first = await getLabDiagnosticTestsRecord(request)
+
+      cache.values.delete('Test Lab 1')
+
+      expect(await getLabDiagnosticTestsRecord(request)).toBe(first)
+      expect(cache.get).toHaveBeenCalledTimes(1)
+    })
+
+    test('Should log and read nothing when it cannot be read', async () => {
+      const cache = createCache()
+      const failure = new Error('Redis unavailable')
+      cache.get.mockRejectedValue(failure)
+      const request = createRequest({ cache })
+
+      expect(await getLabDiagnosticTestsRecord(request)).toBeNull()
+      expect(request.logger.warn).toHaveBeenCalledWith(
+        { err: failure },
+        "The lab's diagnostic tests could not be read"
+      )
+    })
+  })
+
+  describe('getLabDiagnosticTests', () => {
+    function requestWithTests(tests) {
+      const cache = createCache()
+
+      cache.values.set('Test Lab 1', { referenceNumber: 'DT1-AAA-111', tests })
+
+      return createRequest({ cache })
+    }
+
+    test("Should read the lab's tests in catalogue order, whatever order they were kept in", async () => {
+      expect(
+        await getLabDiagnosticTests(
+          requestWithTests({ 'bhv-fat': 'No', 'mycoplasma-pcr': 'Yes' })
+        )
+      ).toEqual([
+        { test: mycoplasmaPcr, accreditation: 'Yes' },
+        { test: bhvFat, accreditation: 'No' }
+      ])
+    })
+
+    test('Should drop tests no longer in the catalogue and accreditations no longer offered', async () => {
+      expect(
+        await getLabDiagnosticTests(
+          requestWithTests({
+            'bhv-fat': 'Yes',
+            'retired-test': 'Yes',
+            'mycoplasma-pcr': 'Not applicable'
+          })
+        )
+      ).toEqual([{ test: bhvFat, accreditation: 'Yes' }])
+    })
+
+    test.each([
+      ['nothing usable', { 'retired-test': 'Yes' }],
+      ['no tests', undefined],
+      ['tests that are not a record', 'bhv-fat']
+    ])('Should read none from %s', async (_description, tests) => {
+      expect(await getLabDiagnosticTests(requestWithTests(tests))).toBeNull()
     })
   })
 
   describe('getLabDetails', () => {
-    test('Should read nothing without the cookie', async () => {
-      expect(await getLabDetails(createRequest())).toBeNull()
-    })
+    function requestWithDetails(laboratoryDetails) {
+      const cache = createCache()
 
-    test('Should read nothing for a lab the cookie does not hold', async () => {
-      const request = createRequest({
-        lab: 'TestLab2',
-        detailsCookie: [['TestLab1', STORED_LABORATORY_DETAILS]]
+      cache.values.set('Test Lab 1', {
+        referenceNumber: 'DT1-AAA-111',
+        laboratoryDetails
       })
 
-      expect(await getLabDetails(request)).toBeNull()
-    })
+      return createRequest({ cache })
+    }
 
     test("Should read the lab's details, with the fields it has no text for as null", async () => {
-      const request = createRequest({
-        detailsCookie: [['TestLab1', STORED_LABORATORY_DETAILS]]
-      })
-
-      expect(await getLabDetails(request)).toEqual(LABORATORY_DETAILS)
+      expect(
+        await getLabDetails(requestWithDetails(STORED_LABORATORY_DETAILS))
+      ).toEqual(LABORATORY_DETAILS)
     })
 
     test('Should drop fields that are not text or not asked for', async () => {
-      const request = createRequest({
-        detailsCookie: [
-          [
-            'TestLab1',
-            { addressLine1: 'Y Buarth', townOrCity: 42, laboratoryName: 'X' }
-          ]
-        ]
-      })
-
-      expect(await getLabDetails(request)).toEqual({
+      expect(
+        await getLabDetails(
+          requestWithDetails({
+            addressLine1: 'Y Buarth',
+            townOrCity: 42,
+            laboratoryName: 'X'
+          })
+        )
+      ).toEqual({
         addressLine1: 'Y Buarth',
         addressLine2: null,
         townOrCity: null,
@@ -277,107 +329,75 @@ describe('lab diagnostic tests store', () => {
     })
 
     test.each([
-      ['a string', 'TestLab1'],
-      ['entries that are not pairs', ['TestLab1', STORED_LABORATORY_DETAILS]],
-      ['a pair without text', [['TestLab1', { addressLine1: 42 }]]]
-    ])('Should read nothing from %s', async (_description, detailsCookie) => {
-      expect(await getLabDetails(createRequest({ detailsCookie }))).toBeNull()
-    })
-
-    test('Should read nothing for a user without a lab', async () => {
-      const request = createRequest({
-        lab: null,
-        detailsCookie: [['TestLab1', STORED_LABORATORY_DETAILS]]
-      })
-
-      expect(await getLabDetails(request)).toBeNull()
-    })
-
-    test("Should not read the lab's tests as its details", async () => {
-      const request = createRequest({
-        cookie: [['TestLab1', { 'bhv-fat': 'Yes' }]]
-      })
-
-      expect(await getLabDetails(request)).toBeNull()
+      ['no details', undefined],
+      ['details that are not a record', 'Y Buarth'],
+      ['details without text', { addressLine1: 42 }]
+    ])('Should read nothing from %s', async (_description, details) => {
+      expect(await getLabDetails(requestWithDetails(details))).toBeNull()
     })
   })
 
-  describe('saveLabDetails', () => {
-    test("Should keep the lab's details in their own cookie, leaving blank fields out", async () => {
-      const h = createToolkit()
+  describe('markLabDiagnosticTestsAccepted', () => {
+    test('Should mark the kept submission accepted, keeping its tests and details', async () => {
+      const cache = createCache()
+      const request = createRequest({ cache })
 
-      await saveLabDetails(createRequest(), h, LABORATORY_DETAILS)
+      await recordLabDiagnosticTests(request, {
+        submission: SUBMISSION,
+        selections: [{ test: bhvFat, accreditation: 'Yes' }],
+        laboratoryDetails: LABORATORY_DETAILS
+      })
+      await markLabDiagnosticTestsAccepted(request, SUBMISSION)
 
-      expect(writtenCookie(h, LABORATORY_DETAILS_COOKIE_NAME)).toEqual([
-        ['TestLab1', STORED_LABORATORY_DETAILS]
-      ])
-    })
-
-    test('Should be read back by a later request carrying the cookie', async () => {
-      const h = createToolkit()
-
-      await saveLabDetails(createRequest(), h, LABORATORY_DETAILS)
-
-      expect(
-        await getLabDetails(
-          createRequest({
-            detailsCookie: writtenCookie(h, LABORATORY_DETAILS_COOKIE_NAME)
-          })
-        )
-      ).toEqual(LABORATORY_DETAILS)
-    })
-
-    test("Should replace the lab's details and put it first, forgetting labs beyond two", async () => {
-      const h = createToolkit()
-
-      await saveLabDetails(
-        createRequest({
-          detailsCookie: [
-            ['TestLab2', { addressLine1: 'Two' }],
-            ['TestLab3', { addressLine1: 'Three' }],
-            ['TestLab1', { addressLine1: 'Old' }]
-          ]
-        }),
-        h,
-        LABORATORY_DETAILS
+      expect(cache.values.get('Test Lab 1')).toEqual({
+        referenceNumber: 'DT1-AAA-111',
+        submittedAt: '2026-11-30T10:00:00.000Z',
+        accepted: true,
+        tests: { 'bhv-fat': 'Yes' },
+        laboratoryDetails: STORED_LABORATORY_DETAILS
+      })
+      expect(await getLabDiagnosticTestsRecord(request)).toEqual(
+        expect.objectContaining({ accepted: true })
       )
-
-      expect(writtenCookie(h, LABORATORY_DETAILS_COOKIE_NAME)).toEqual([
-        ['TestLab1', STORED_LABORATORY_DETAILS],
-        ['TestLab2', { addressLine1: 'Two' }]
-      ])
     })
 
-    test('Should keep nothing for a user without a lab', async () => {
-      const h = createToolkit()
+    test('Should keep a submission only the API knows of as accepted, without tests or details', async () => {
+      const cache = createCache()
 
-      await saveLabDetails(createRequest({ lab: null }), h, LABORATORY_DETAILS)
+      await markLabDiagnosticTestsAccepted(createRequest({ cache }), SUBMISSION)
 
-      expect(h.state).not.toHaveBeenCalled()
+      expect(cache.values.get('Test Lab 1')).toEqual({
+        referenceNumber: 'DT1-AAA-111',
+        submittedAt: '2026-11-30T10:00:00.000Z',
+        accepted: true
+      })
     })
-  })
 
-  describe('registerLabDiagnosticTestsStore', () => {
-    test.each([COOKIE_NAME, LABORATORY_DETAILS_COOKIE_NAME])(
-      'Should register %s as an encrypted, long-lived, HTTP-only cookie',
-      (cookieName) => {
-        const server = { state: vi.fn() }
-
-        registerLabDiagnosticTestsStore(server)
-
-        expect(server.state).toHaveBeenCalledWith(
-          cookieName,
-          expect.objectContaining({
-            ttl: 31536000000,
-            encoding: 'iron',
-            password: expect.any(String),
-            path: '/',
-            isHttpOnly: true,
-            isSameSite: 'Lax',
-            clearInvalid: true
-          })
-        )
+    test('Should leave a newer submission as it is', async () => {
+      const cache = createCache()
+      const newer = {
+        referenceNumber: 'NEWER-REF',
+        submittedAt: '2026-11-30T10:05:00.000Z',
+        accepted: false
       }
-    )
+
+      cache.values.set('Test Lab 1', newer)
+
+      await markLabDiagnosticTestsAccepted(createRequest({ cache }), SUBMISSION)
+
+      expect(cache.set).not.toHaveBeenCalled()
+      expect(cache.values.get('Test Lab 1')).toEqual(newer)
+    })
+
+    test('Should log, not throw, when it cannot be kept', async () => {
+      const cache = createCache()
+      cache.set.mockRejectedValue(new Error('Redis unavailable'))
+      const request = createRequest({ cache })
+
+      await expect(
+        markLabDiagnosticTestsAccepted(request, SUBMISSION)
+      ).resolves.toBeUndefined()
+      expect(request.logger.error).toHaveBeenCalledTimes(1)
+    })
   })
 })

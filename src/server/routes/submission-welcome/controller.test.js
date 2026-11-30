@@ -1,10 +1,19 @@
 import { createServer } from '#/server/server.js'
+import { config } from '#/config/config.js'
 import { statusCodes } from '#/server/common/constants/status-codes.js'
-import { reportTypes, reportTypesByCode } from '#/server/forms/report-types.js'
-import { getLabDiagnosticTests } from '../diagnostic-tests/lab-diagnostic-tests.js'
-import { getLatestSubmission } from '../previous-submissions/submission-history.js'
+import {
+  diagnosticTestsSubmissionType,
+  reportTypes,
+  reportTypesByCode
+} from '#/server/forms/report-types.js'
+import { getLabDiagnosticTestsRecord } from '../diagnostic-tests/lab-diagnostic-tests.js'
+import {
+  SUBMISSION_STATUS,
+  getLatestSubmission,
+  getSubmissionPage
+} from '../previous-submissions/submission-history.js'
 import { REPORT_METHOD } from '../report-method/controller.js'
-import { DEFINED_LAB_DIAGNOSTIC_TESTS } from '#/test-helpers/lab-diagnostic-tests.js'
+import { ACCEPTED_LAB_DIAGNOSTIC_TESTS_RECORD } from '#/test-helpers/lab-diagnostic-tests.js'
 import {
   dropWebFormDraft,
   saveWebFormDraft
@@ -14,13 +23,13 @@ import {
   VIEW_SUBMISSION_HISTORY
 } from './controller.js'
 
-// Labs have defined their diagnostic tests unless a test says otherwise
+// Labs' diagnostic tests are accepted unless a test says otherwise
 vi.mock(
   '#/server/routes/diagnostic-tests/lab-diagnostic-tests.js',
   async (importOriginal) =>
     (
       await import('#/test-helpers/lab-diagnostic-tests.js')
-    ).mockLabDiagnosticTestsDefined(importOriginal)
+    ).mockLabDiagnosticTestsAccepted(importOriginal)
 )
 
 // Labs have submitted nothing unless a test says otherwise
@@ -28,7 +37,8 @@ vi.mock(
   '#/server/routes/previous-submissions/submission-history.js',
   async (importOriginal) => ({
     ...(await importOriginal()),
-    getLatestSubmission: vi.fn(async () => null)
+    getLatestSubmission: vi.fn(async () => null),
+    getSubmissionPage: vi.fn()
   })
 )
 
@@ -421,15 +431,17 @@ describe('submission welcome routes', () => {
     })
   })
 
-  describe('before the lab has defined its diagnostic tests', () => {
+  describe('before the lab has submitted its diagnostic tests', () => {
     const radioCount = (html) => html.match(/name="submissionAction"/g).length
 
     beforeEach(() => {
-      getLabDiagnosticTests.mockResolvedValue(null)
+      getLabDiagnosticTestsRecord.mockResolvedValue(null)
     })
 
     afterEach(() => {
-      getLabDiagnosticTests.mockResolvedValue(DEFINED_LAB_DIAGNOSTIC_TESTS)
+      getLabDiagnosticTestsRecord.mockResolvedValue(
+        ACCEPTED_LAB_DIAGNOSTIC_TESTS_RECORD
+      )
     })
 
     test('Should only offer Animal Health Regulations to a user who holds just that', async () => {
@@ -488,7 +500,7 @@ describe('submission welcome routes', () => {
 
       expect(result).toEqual(expect.stringContaining('value="bat-rabies"'))
       expect(result).not.toEqual(expect.stringContaining(BANNER_HEADING))
-      expect(getLabDiagnosticTests).not.toHaveBeenCalled()
+      expect(getLabDiagnosticTestsRecord).not.toHaveBeenCalled()
     })
 
     test('Should continue into how to report Animal Health Regulations, where the tests are defined', async () => {
@@ -508,6 +520,73 @@ describe('submission welcome routes', () => {
       expect(statusCode).toBe(statusCodes.redirect)
       expect(headers.location).toBe('/bat-rabies')
     })
+  })
+
+  describe('until the pipeline accepts the latest diagnostic tests', () => {
+    const apiEnabled = config.get('submissionHistoryApi.enabled')
+
+    beforeEach(() => {
+      config.set('submissionHistoryApi.enabled', true)
+      getLabDiagnosticTestsRecord.mockResolvedValue({
+        referenceNumber: 'DT2-NEW-222',
+        submittedAt: '2026-11-30T10:00:00.000Z',
+        accepted: false
+      })
+    })
+
+    afterEach(() => {
+      config.set('submissionHistoryApi.enabled', apiEnabled)
+      getLabDiagnosticTestsRecord.mockResolvedValue(
+        ACCEPTED_LAB_DIAGNOSTIC_TESTS_RECORD
+      )
+    })
+
+    function historyWith(submissions) {
+      return () =>
+        getSubmissionPage.mockResolvedValue({
+          submissions,
+          page: 1,
+          hasNextPage: false
+        })
+    }
+
+    function submittedTests(status) {
+      return {
+        referenceNumber: 'DT2-NEW-222',
+        reportType: diagnosticTestsSubmissionType,
+        reportMonthYear: 'November 2026',
+        submittedAt: '2026-11-30T10:00:00.000Z',
+        fileName: 'DT2-NEW-222-diagnostic-tests.xlsx',
+        status
+      }
+    }
+
+    test.each([
+      [
+        'being processed',
+        historyWith([submittedTests(SUBMISSION_STATUS.PROCESSING)])
+      ],
+      ['rejected', historyWith([submittedTests(SUBMISSION_STATUS.REJECTED)])],
+      ['not returned by the API yet', historyWith([])],
+      [
+        'not checkable',
+        () => getSubmissionPage.mockRejectedValue(new Error('timeout'))
+      ]
+    ])(
+      'Should offer the history, where the tests are listed, to a user who holds only Animal Health Regulations while they are %s',
+      async (_case, arrange) => {
+        arrange()
+
+        const { result } = await getSubmissionWelcome(authWithJourneys(['AHR']))
+
+        expect(result).toEqual(
+          expect.stringContaining('value="animal-health-regulations"')
+        )
+        expect(result).toEqual(
+          expect.stringContaining(`value="${VIEW_SUBMISSION_HISTORY}"`)
+        )
+      }
+    )
   })
 
   test('Should not show the banner once the lab has defined its diagnostic tests', async () => {

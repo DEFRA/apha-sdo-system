@@ -10,13 +10,13 @@ vi.mock('#/server/upload/services/azure-storage-service.js', () => ({
   azureStorageService: { uploadFile: vi.fn() }
 }))
 
-// Animal Health Regulations is held back until the lab defines its tests
+// Animal Health Regulations is held back until the lab's diagnostic tests are accepted
 vi.mock(
   '#/server/routes/diagnostic-tests/lab-diagnostic-tests.js',
   async (importOriginal) =>
     (
       await import('#/test-helpers/lab-diagnostic-tests.js')
-    ).mockLabDiagnosticTestsDefined(importOriginal)
+    ).mockLabDiagnosticTestsAccepted(importOriginal)
 )
 
 const ahr = reportTypesBySlug.get('animal-health-regulations')

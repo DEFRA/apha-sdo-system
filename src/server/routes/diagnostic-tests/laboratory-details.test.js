@@ -249,6 +249,12 @@ describe('laboratory details routes', () => {
     await server.stop({ timeout: 0 })
   })
 
+  // Each test starts from labs that have submitted nothing
+  beforeEach(async () => {
+    await server.app.labDiagnosticTests.drop('Test Lab 1')
+    await server.app.labDiagnosticTests.drop('Test Lab 2')
+  })
+
   // The cookies a browser would hold across requests
   function cookieJar() {
     const cookies = new Map()

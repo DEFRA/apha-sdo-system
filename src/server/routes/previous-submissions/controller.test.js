@@ -1,6 +1,9 @@
 import { createServer } from '#/server/server.js'
 import { statusCodes } from '#/server/common/constants/status-codes.js'
-import { reportTypesByCode } from '#/server/forms/report-types.js'
+import {
+  reportTypesByCode,
+  submissionTypesByCode
+} from '#/server/forms/report-types.js'
 import {
   NO_REPORTS_ON_PAGE_TEXT,
   NO_SUBMISSIONS_TEXT,
@@ -23,7 +26,7 @@ const animalHealthRegulations = reportTypesByCode.get('AHR')
 function report(code, overrides = {}) {
   return {
     referenceNumber: `${code}-REF`,
-    reportType: reportTypesByCode.get(code),
+    reportType: submissionTypesByCode.get(code),
     reportMonthYear: 'February 2026',
     submittedAt: '2026-03-03T10:15:00.000Z',
     fileName: null,
@@ -41,7 +44,15 @@ const batRabiesUpload = report('BR', {
 const animalHealthRegulationsWebForm = report('AHR', {
   referenceNumber: 'AHR-BBB-222',
   submittedAt: '2026-04-02T09:00:00.000Z',
-  reportMonthYear: 'March 2026'
+  reportMonthYear: 'March 2026',
+  fileName: 'AHR-BBB-222-2026-03-animal-health-regulations.xlsx'
+})
+
+const diagnosticTests = report('DT', {
+  referenceNumber: 'DT1-CCC-333',
+  submittedAt: '2026-04-01T08:00:00.000Z',
+  reportMonthYear: 'April 2026',
+  fileName: 'DT1-CCC-333-diagnostic-tests.xlsx'
 })
 
 function pageOf(submissions, paging = {}) {
@@ -184,7 +195,7 @@ describe('previous submissions routes', () => {
     for (const heading of [
       'Period',
       'Submitted',
-      'Method',
+      'File name',
       'Reference',
       'Status',
       'Actions'
@@ -239,7 +250,7 @@ describe('previous submissions routes', () => {
 
   test('Should keep each report on one line, letting only a long file name wrap', async () => {
     answerWith({
-      'BR,AHR': pageOf([animalHealthRegulationsWebForm, batRabiesUpload]),
+      'BR,AHR,DT': pageOf([animalHealthRegulationsWebForm, batRabiesUpload]),
       BR: pageOf([batRabiesUpload]),
       AHR: pageOf([animalHealthRegulationsWebForm])
     })
@@ -252,14 +263,38 @@ describe('previous submissions routes', () => {
     expect(result).toMatch(
       /class="govuk-table__cell app-submissions-table__file-name"[^>]*>\s*2026-02 BR\.xlsx\s*</
     )
-    expect(result).not.toMatch(
-      /class="govuk-table__cell app-submissions-table__file-name"[^>]*>\s*Web form\s*</
+    expect(result).toMatch(
+      /class="govuk-table__cell app-submissions-table__file-name"[^>]*>\s*AHR-BBB-222-2026-03-animal-health-regulations\.xlsx\s*</
     )
+  })
+
+  test('Should name the file of every submission, the workbook built from a web form included, and say when it is not known', async () => {
+    answerWith({
+      AHR: pageOf([
+        animalHealthRegulationsWebForm,
+        report('AHR', { referenceNumber: 'AHR-NO-FILE', fileName: null })
+      ])
+    })
+
+    const { result } = await getPreviousSubmissions({ journeys: ['AHR'] })
+    const ahrPanel = result.slice(
+      result.indexOf('id="animal-health-regulations-submissions"'),
+      result.indexOf('id="diagnostic-tests-submissions"')
+    )
+
+    expect(ahrPanel).toEqual(
+      expect.stringContaining(
+        'AHR-BBB-222-2026-03-animal-health-regulations.xlsx'
+      )
+    )
+    expect(ahrPanel).toMatch(/class="govuk-table__cell">\s*Not known\s*</)
+    expect(result).not.toEqual(expect.stringContaining('Web form'))
+    expect(result).not.toMatch(/>\s*Method\s*</)
   })
 
   test('Should offer all reports, then each report type, as tabs to a user who holds both', async () => {
     answerWith({
-      'BR,AHR': pageOf([animalHealthRegulationsWebForm, batRabiesUpload]),
+      'BR,AHR,DT': pageOf([animalHealthRegulationsWebForm, batRabiesUpload]),
       BR: pageOf([batRabiesUpload]),
       AHR: pageOf([animalHealthRegulationsWebForm])
     })
@@ -272,7 +307,8 @@ describe('previous submissions routes', () => {
     const tabPositions = [
       'href="#all-submissions"',
       'href="#bat-rabies-submissions"',
-      'href="#animal-health-regulations-submissions"'
+      'href="#animal-health-regulations-submissions"',
+      'href="#diagnostic-tests-submissions"'
     ].map((href) => result.indexOf(href))
 
     expect(tabPositions.every((position) => position >= 0)).toBe(true)
@@ -281,17 +317,17 @@ describe('previous submissions routes', () => {
     expect(result).toEqual(
       expect.stringContaining('Reportable diseases monthly reports')
     )
-    expect(result).toEqual(expect.stringContaining('Web form'))
     expect(requestedPages()).toEqual([
-      ['BR,AHR', { page: 1 }],
+      ['BR,AHR,DT', { page: 1 }],
       ['BR', { page: 1 }],
-      ['AHR', { page: 1 }]
+      ['AHR', { page: 1 }],
+      ['DT', { page: 1 }]
     ])
   })
 
   test('Should name the type of each report only where all are listed, newest first as given', async () => {
     answerWith({
-      'BR,AHR': pageOf([animalHealthRegulationsWebForm, batRabiesUpload]),
+      'BR,AHR,DT': pageOf([animalHealthRegulationsWebForm, batRabiesUpload]),
       BR: pageOf([batRabiesUpload]),
       AHR: pageOf([animalHealthRegulationsWebForm])
     })
@@ -311,7 +347,7 @@ describe('previous submissions routes', () => {
 
   test('Should say so in the tab of a report type the lab has not submitted', async () => {
     answerWith({
-      'BR,AHR': pageOf([batRabiesUpload]),
+      'BR,AHR,DT': pageOf([batRabiesUpload]),
       BR: pageOf([batRabiesUpload])
     })
 
@@ -326,11 +362,86 @@ describe('previous submissions routes', () => {
     expect(result).not.toEqual(expect.stringContaining(NO_SUBMISSIONS_TEXT))
   })
 
-  test('Should only ask for the report types the user holds', async () => {
+  test('Should only ask for the report types the user holds, without the diagnostic tests for a user without Animal Health Regulations', async () => {
     const { result } = await getPreviousSubmissions({ journeys: ['BR'] })
 
     expect(result).toEqual(expect.stringContaining(NO_SUBMISSIONS_TEXT))
     expect(requestedPages()).toEqual([['BR', { page: 1 }]])
+    expect(result).not.toEqual(expect.stringContaining('Diagnostic tests'))
+  })
+
+  describe('diagnostic tests', () => {
+    test('Should list them in their own tab, last, for a user who holds only Animal Health Regulations', async () => {
+      answerWith({
+        'AHR,DT': pageOf([animalHealthRegulationsWebForm, diagnosticTests]),
+        AHR: pageOf([animalHealthRegulationsWebForm]),
+        DT: pageOf([diagnosticTests])
+      })
+
+      const { result, statusCode } = await getPreviousSubmissions({
+        journeys: ['AHR']
+      })
+      const diagnosticTestsPanel = result.slice(
+        result.indexOf('id="diagnostic-tests-submissions"')
+      )
+
+      expect(statusCode).toBe(statusCodes.ok)
+      expect(requestedPages()).toEqual([
+        ['AHR,DT', { page: 1 }],
+        ['AHR', { page: 1 }],
+        ['DT', { page: 1 }]
+      ])
+
+      const tabPositions = [
+        'href="#all-submissions"',
+        'href="#animal-health-regulations-submissions"',
+        'href="#diagnostic-tests-submissions"'
+      ].map((href) => result.indexOf(href))
+
+      expect(tabPositions.every((position) => position >= 0)).toBe(true)
+      expect(tabPositions).toEqual([...tabPositions].sort((a, b) => a - b))
+      expect(diagnosticTestsPanel).toMatch(
+        /<h2 class="govuk-heading-m">Diagnostic tests<\/h2>/
+      )
+      expect(diagnosticTestsPanel).not.toMatch(/>\s*Type\s*</)
+
+      for (const text of [
+        'April 2026',
+        '01/04/2026',
+        'DT1-CCC-333-diagnostic-tests.xlsx',
+        'DT1-CCC-333'
+      ]) {
+        expect(diagnosticTestsPanel).toEqual(expect.stringContaining(text))
+      }
+    })
+
+    test('Should name them DT where all submissions are listed', async () => {
+      answerWith({
+        'BR,AHR,DT': pageOf([diagnosticTests, batRabiesUpload])
+      })
+
+      const { result } = await getPreviousSubmissions()
+      const allSubmissions = result.slice(
+        result.indexOf('id="all-submissions"'),
+        result.indexOf('id="bat-rabies-submissions"')
+      )
+
+      expect(allSubmissions).toMatch(
+        /class="govuk-table__cell">\s*DT\s*<[\s\S]*DT1-CCC-333[\s\S]*class="govuk-table__cell">\s*BR\s*<[\s\S]*BR1-AAA-111/
+      )
+    })
+
+    test('Should say so in their tab when the lab has submitted none', async () => {
+      answerWith({ 'AHR,DT': pageOf([animalHealthRegulationsWebForm]) })
+
+      const { result } = await getPreviousSubmissions({ journeys: ['AHR'] })
+
+      expect(result).toEqual(
+        expect.stringContaining(
+          'You have not submitted any diagnostic tests yet.'
+        )
+      )
+    })
   })
 
   test('Should show nothing, asking nothing, to a user who holds no report type', async () => {
@@ -400,7 +511,7 @@ describe('previous submissions routes', () => {
 
     test('Should page through all reports together', async () => {
       answerWith({
-        'BR,AHR': pageOf([animalHealthRegulationsWebForm, batRabiesUpload], {
+        'BR,AHR,DT': pageOf([animalHealthRegulationsWebForm, batRabiesUpload], {
           page: 2
         })
       })
@@ -421,17 +532,28 @@ describe('previous submissions routes', () => {
       [
         '?type=animal-health-regulations&page=3',
         [
-          ['BR,AHR', { page: 1 }],
+          ['BR,AHR,DT', { page: 1 }],
           ['BR', { page: 1 }],
-          ['AHR', { page: 3 }]
+          ['AHR', { page: 3 }],
+          ['DT', { page: 1 }]
+        ]
+      ],
+      [
+        '?type=diagnostic-tests&page=2',
+        [
+          ['BR,AHR,DT', { page: 1 }],
+          ['BR', { page: 1 }],
+          ['AHR', { page: 1 }],
+          ['DT', { page: 2 }]
         ]
       ],
       [
         '?type=all&page=2',
         [
-          ['BR,AHR', { page: 2 }],
+          ['BR,AHR,DT', { page: 2 }],
           ['BR', { page: 1 }],
-          ['AHR', { page: 1 }]
+          ['AHR', { page: 1 }],
+          ['DT', { page: 1 }]
         ]
       ]
     ])(
@@ -504,7 +626,7 @@ describe('previous submissions routes', () => {
   describe('when the submissions cannot be read', () => {
     test('Should say so in the tab that failed, still showing the other', async () => {
       answerWith({
-        'BR,AHR': new Error('Submission history API responded 500'),
+        'BR,AHR,DT': new Error('Submission history API responded 500'),
         BR: new Error('Submission history API responded 500'),
         AHR: pageOf([animalHealthRegulationsWebForm])
       })
