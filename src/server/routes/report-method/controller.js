@@ -17,7 +17,7 @@ import {
   diagnosticTestsStatusOf,
   isHeldBackForDiagnosticTests
 } from '../diagnostic-tests/diagnostic-tests-gate.js'
-import { LABORATORY_DETAILS_PATH } from '../diagnostic-tests/laboratory-details.js'
+import { UPDATE_DIAGNOSTIC_TESTS_PATH } from '../diagnostic-tests/laboratory-details.js'
 
 const REPORT_METHOD_ERROR_FLASH_KEY = 'reportMethodError'
 
@@ -275,7 +275,7 @@ export const reportMethodPostController = {
       reportMethod === REPORT_METHOD.UPDATE_DIAGNOSTIC_TESTS &&
       carriesDiagnosticTests(reportType)
     ) {
-      return h.redirect(LABORATORY_DETAILS_PATH)
+      return h.redirect(UPDATE_DIAGNOSTIC_TESTS_PATH)
     }
 
     // Reporting was never offered: the only option was the diagnostic tests

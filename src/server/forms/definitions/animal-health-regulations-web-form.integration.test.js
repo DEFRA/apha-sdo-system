@@ -939,9 +939,7 @@ describe('animal health regulations web form (end to end)', () => {
     expect(summaryPage.result).toContain(
       'Change the diagnostic tests and UKAS accreditation for my laboratory'
     )
-    expect(summaryPage.result).toContain(
-      'href="/diagnostic-tests/laboratory-details"'
-    )
+    expect(summaryPage.result).toContain('href="/diagnostic-tests/update"')
     expect(summaryPage.result).not.toContain('govuk-grid-column-two-thirds')
 
     const answers = [

@@ -24,6 +24,7 @@ import {
 } from './diagnostic-tests-workbook.js'
 import {
   getLabDiagnosticTests,
+  getLabDiagnosticTestsRecord,
   recordLabDiagnosticTests
 } from './lab-diagnostic-tests.js'
 import {
@@ -287,9 +288,10 @@ export function endDiagnosticTestsConfirmation(request) {
  * "Which qualifying tests do you have in use?": the tests a lab uses for each
  * pathogen and whether each is UKAS accredited. Reached from the laboratory
  * details page by a user who can submit Animal Health Regulations; without
- * its answers in the session the user is sent there first. The tests of the
- * lab's latest submission, when it has made one, are already ticked. Opening
- * the page ends the previous submission's confirmation.
+ * its answers in the session, or once the lab has submitted again since
+ * they were given, the user is sent there first. The tests of the lab's
+ * latest submission, when it has made one, are already ticked. Opening the
+ * page ends the previous submission's confirmation.
  */
 export const diagnosticTestsGetController = {
   async handler(request, h) {
@@ -301,7 +303,12 @@ export const diagnosticTestsGetController = {
 
     endDiagnosticTestsConfirmation(request)
 
-    if (!getJourneyLaboratoryDetails(request)) {
+    if (
+      !getJourneyLaboratoryDetails(
+        request,
+        await getLabDiagnosticTestsRecord(request)
+      )
+    ) {
       return h.redirect(LABORATORY_DETAILS_PATH)
     }
 
@@ -322,7 +329,9 @@ export const diagnosticTestsGetController = {
  * The user is then sent to the confirmation. A failed delivery
  * surfaces as the service's error page, as it does for a report, and
  * nothing is kept. Without the laboratory details in the session (it
- * expired) the user is sent back to give them.
+ * expired), or once the lab has submitted again since they were given, the
+ * user is sent back to give them, so that a submission they have not seen
+ * is not replaced.
  */
 export const diagnosticTestsPostController = {
   async handler(request, h) {
@@ -332,7 +341,10 @@ export const diagnosticTestsPostController = {
       return refused
     }
 
-    const laboratoryDetails = getJourneyLaboratoryDetails(request)
+    const laboratoryDetails = getJourneyLaboratoryDetails(
+      request,
+      await getLabDiagnosticTestsRecord(request)
+    )
 
     if (!laboratoryDetails) {
       return h.redirect(LABORATORY_DETAILS_PATH).code(statusCodes.seeOther)

@@ -7,6 +7,7 @@ import {
   LABORATORY_DETAILS_FIELD_NAMES,
   LABORATORY_DETAILS_PATH,
   LABORATORY_DETAILS_TITLE,
+  UPDATE_DIAGNOSTIC_TESTS_PATH,
   buildLaboratoryDetailsRecord,
   laboratoryDetailsValues,
   normaliseLaboratoryDetails,
@@ -39,6 +40,16 @@ const LABORATORY_DETAILS = {
   county: 'Ceredigion',
   postcode: 'SY23 1ND',
   ukasAccreditationNumber: '9934'
+}
+
+// What the same lab types elsewhere: in another browser, or in a later update
+const OTHER_ANSWERS = {
+  addressLine1: '1 Leith Walk',
+  addressLine2: '',
+  townOrCity: 'Edinburgh',
+  county: '',
+  postcode: 'EH7 4RF',
+  ukasAccreditationNumber: ''
 }
 
 const user = {
@@ -317,6 +328,17 @@ describe('laboratory details routes', () => {
     return post(LABORATORY_DETAILS_PATH, payload, jar, authOverride)
   }
 
+  // The tests page submitted once the laboratory details are answered
+  async function submitDiagnosticTests(jar) {
+    await get(DIAGNOSTIC_TESTS_PATH, jar)
+
+    return post(
+      DIAGNOSTIC_TESTS_PATH,
+      { tests: 'bhv-fat', [accreditationFieldId({ key: 'bhv-fat' })]: 'Yes' },
+      jar
+    )
+  }
+
   // The rendered input of a field
   function inputOf(html, name) {
     return html.match(new RegExp(`<input[^>]*id="${name}"[^>]*>`))?.[0]
@@ -485,6 +507,34 @@ describe('laboratory details routes', () => {
       })
     })
 
+    test("Should start from the lab's latest submission once another browser has submitted since the details were answered", async () => {
+      const thisBrowser = cookieJar()
+      const otherBrowser = cookieJar()
+
+      await postLaboratoryDetails(OTHER_ANSWERS, thisBrowser)
+      await postLaboratoryDetails(ANSWERS, otherBrowser)
+      await submitDiagnosticTests(otherBrowser)
+
+      const { result } = await get(LABORATORY_DETAILS_PATH, thisBrowser)
+
+      expect(valueOf(result, 'addressLine1')).toBe('Y Buarth')
+      expect(valueOf(result, 'townOrCity')).toBe('Aberystwyth')
+      expect(valueOf(result, 'postcode')).toBe('SY23 1ND')
+    })
+
+    test("Should start from what was answered since the lab's latest submission", async () => {
+      const jar = cookieJar()
+
+      await postLaboratoryDetails(ANSWERS, jar)
+      await submitDiagnosticTests(jar)
+      await postLaboratoryDetails(OTHER_ANSWERS, jar)
+
+      const { result } = await get(LABORATORY_DETAILS_PATH, jar)
+
+      expect(valueOf(result, 'addressLine1')).toBe('1 Leith Walk')
+      expect(valueOf(result, 'townOrCity')).toBe('Edinburgh')
+    })
+
     test("Should not start from another lab's details", async () => {
       const jar = cookieJar()
 
@@ -609,6 +659,65 @@ describe('laboratory details routes', () => {
       expect(statusCode).toBe(statusCodes.redirect)
       expect(headers.location).toBe(
         `${AUTH_PATHS.SIGN_IN_CHOOSE}?redirect=${encodeURIComponent(LABORATORY_DETAILS_PATH)}`
+      )
+    })
+  })
+
+  describe(`GET ${UPDATE_DIAGNOSTIC_TESTS_PATH}`, () => {
+    test('Should open the laboratory details page', async () => {
+      const { statusCode, headers } = await get(UPDATE_DIAGNOSTIC_TESTS_PATH)
+
+      expect(statusCode).toBe(statusCodes.redirect)
+      expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
+    })
+
+    test("Should start from the lab's latest submission rather than answers an earlier update left unsubmitted", async () => {
+      const jar = cookieJar()
+
+      await postLaboratoryDetails(ANSWERS, jar)
+      await submitDiagnosticTests(jar)
+      await postLaboratoryDetails(OTHER_ANSWERS, jar)
+      await get(UPDATE_DIAGNOSTIC_TESTS_PATH, jar)
+
+      const { result } = await get(LABORATORY_DETAILS_PATH, jar)
+
+      expect(valueOf(result, 'addressLine1')).toBe('Y Buarth')
+      expect(valueOf(result, 'townOrCity')).toBe('Aberystwyth')
+    })
+
+    test('Should start blank for a lab that has submitted nothing, whatever was left unsubmitted', async () => {
+      const jar = cookieJar()
+
+      await postLaboratoryDetails(ANSWERS, jar)
+      await get(UPDATE_DIAGNOSTIC_TESTS_PATH, jar)
+
+      const { result } = await get(LABORATORY_DETAILS_PATH, jar)
+
+      for (const name of LABORATORY_DETAILS_FIELD_NAMES) {
+        expect(valueOf(result, name)).toBe('')
+      }
+    })
+
+    test('Should send a user without Animal Health Regulations back to Submission Welcome', async () => {
+      const { statusCode, headers } = await get(
+        UPDATE_DIAGNOSTIC_TESTS_PATH,
+        cookieJar(),
+        authWithJourneys(['BR'])
+      )
+
+      expect(statusCode).toBe(statusCodes.redirect)
+      expect(headers.location).toBe('/submission-welcome')
+    })
+
+    test('Should send a signed-out user to sign in', async () => {
+      const { statusCode, headers } = await server.inject({
+        method: 'GET',
+        url: UPDATE_DIAGNOSTIC_TESTS_PATH
+      })
+
+      expect(statusCode).toBe(statusCodes.redirect)
+      expect(headers.location).toBe(
+        `${AUTH_PATHS.SIGN_IN_CHOOSE}?redirect=${encodeURIComponent(UPDATE_DIAGNOSTIC_TESTS_PATH)}`
       )
     })
   })

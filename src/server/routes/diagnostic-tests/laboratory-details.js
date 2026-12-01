@@ -9,7 +9,13 @@
 export const LABORATORY_DETAILS_PATH = '/diagnostic-tests/laboratory-details'
 export const LABORATORY_DETAILS_TITLE = 'Laboratory details'
 
-// What the page was answered with, kept until the tests are submitted with it
+// Where updating the diagnostic tests starts: the laboratory details page,
+// from the lab's latest submission rather than what an earlier update left
+// unsubmitted in this session
+export const UPDATE_DIAGNOSTIC_TESTS_PATH = '/diagnostic-tests/update'
+
+// What the page was answered with and the reference of the lab's submission
+// it would replace, kept until the tests are submitted with it
 const SESSION_KEY = 'diagnosticTestsLaboratoryDetails'
 
 const MAX_TEXT_LENGTH = 100
@@ -172,21 +178,31 @@ export function buildLaboratoryDetailsRecord(user, details) {
   }
 }
 
+function referenceOf(latest) {
+  return latest?.referenceNumber ?? null
+}
+
 /**
  * The details the page was answered with in this session, or null when it
- * has not been, or the tests have since been submitted with them.
+ * has not been, the tests have since been submitted with them, or the lab
+ * has submitted again since, from this browser or another: its latest
+ * submission then stands instead.
  * @param {import('@hapi/hapi').Request} request
+ * @param {{ referenceNumber: string } | null} latest - the lab's latest diagnostic tests submission (see lab-diagnostic-tests.js)
  */
-export function getJourneyLaboratoryDetails(request) {
-  return request.yar.get(SESSION_KEY) ?? null
+export function getJourneyLaboratoryDetails(request, latest) {
+  const answered = request.yar.get(SESSION_KEY)
+
+  return answered?.replaces === referenceOf(latest) ? answered.details : null
 }
 
 /**
  * @param {import('@hapi/hapi').Request} request
  * @param {Record<string, string | null>} details - normalised answers
+ * @param {{ referenceNumber: string } | null} latest - the lab's latest diagnostic tests submission, which the answers would replace
  */
-export function keepJourneyLaboratoryDetails(request, details) {
-  request.yar.set(SESSION_KEY, details)
+export function keepJourneyLaboratoryDetails(request, details, latest) {
+  request.yar.set(SESSION_KEY, { details, replaces: referenceOf(latest) })
 }
 
 /**
