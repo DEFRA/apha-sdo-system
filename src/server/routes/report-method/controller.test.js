@@ -15,7 +15,7 @@ import {
 } from '#/test-helpers/web-form-draft.js'
 import { buildState } from '#/test-helpers/web-form-model.js'
 import { getLabDiagnosticTestsRecord } from '../diagnostic-tests/lab-diagnostic-tests.js'
-import { LABORATORY_DETAILS_PATH } from '../diagnostic-tests/laboratory-details.js'
+import { UPDATE_DIAGNOSTIC_TESTS_PATH } from '../diagnostic-tests/laboratory-details.js'
 import {
   SUBMISSION_STATUS,
   getSubmissionPage
@@ -287,13 +287,13 @@ describe('report method routes', () => {
       expect(headers.location).toBe(`/${ahr.webFormSlug}`)
     })
 
-    test('Should open the laboratory details page, the first step of the diagnostic tests', async () => {
+    test('Should start updating the diagnostic tests, from the laboratory details page', async () => {
       const { statusCode, headers } = await post(HOW_TO_REPORT, {
         reportMethod: REPORT_METHOD.UPDATE_DIAGNOSTIC_TESTS
       })
 
       expect(statusCode).toBe(statusCodes.redirect)
-      expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
+      expect(headers.location).toBe(UPDATE_DIAGNOSTIC_TESTS_PATH)
     })
 
     test('Should ask again, with an error, when nothing is selected', async () => {
@@ -691,13 +691,13 @@ describe('report method routes', () => {
       )
     })
 
-    test('Should open the laboratory details page when updating the diagnostic tests', async () => {
+    test('Should start updating the diagnostic tests when asked to', async () => {
       const { statusCode, headers } = await post(HOW_TO_REPORT, {
         reportMethod: REPORT_METHOD.UPDATE_DIAGNOSTIC_TESTS
       })
 
       expect(statusCode).toBe(statusCodes.redirect)
-      expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
+      expect(headers.location).toBe(UPDATE_DIAGNOSTIC_TESTS_PATH)
     })
 
     test.each([

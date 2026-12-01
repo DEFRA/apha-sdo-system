@@ -735,6 +735,22 @@ describe('diagnostic tests routes', () => {
       expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
     })
 
+    test('Should send the user back to the laboratory details page when the lab has submitted from another browser since they were answered', async () => {
+      const thisBrowser = cookieJar()
+
+      await enterLaboratoryDetails(auth, thisBrowser)
+      await postDiagnosticTests(VALID_PAYLOAD, auth, cookieJar())
+
+      const { statusCode, headers } = await getDiagnosticTests(
+        auth,
+        thisBrowser,
+        { withLaboratoryDetails: false }
+      )
+
+      expect(statusCode).toBe(statusCodes.redirect)
+      expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
+    })
+
     test('Should sit under the Reportable diseases monthly report in the breadcrumbs', async () => {
       const { result } = await getDiagnosticTests()
 
@@ -1147,6 +1163,38 @@ describe('diagnostic tests routes', () => {
       expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
       expect(loggedSubmissions()).toEqual([])
       expect(await keptForLab()).toBeNull()
+    })
+
+    test('Should send the user back to the laboratory details page, keeping the newer submission, when the lab has submitted from another browser since they were answered', async () => {
+      const thisBrowser = cookieJar()
+
+      await getDiagnosticTests(auth, thisBrowser)
+      await postDiagnosticTests(VALID_PAYLOAD, auth, cookieJar())
+
+      const [{ referenceNumber }] = loggedSubmissions()
+      const { statusCode, headers } = thisBrowser.remember(
+        await server.inject({
+          method: 'POST',
+          url: DIAGNOSTIC_TESTS_PATH,
+          auth,
+          headers: { cookie: thisBrowser.header() },
+          payload: {
+            tests: 'bhv-pcr',
+            [accreditationFieldId(bhvPcr)]: 'Yes',
+            crumb: thisBrowser.get('crumb')
+          }
+        })
+      )
+
+      expect(statusCode).toBe(statusCodes.seeOther)
+      expect(headers.location).toBe(LABORATORY_DETAILS_PATH)
+      expect(loggedSubmissions()).toHaveLength(1)
+      expect(await keptForLab()).toEqual(
+        expect.objectContaining({
+          referenceNumber,
+          tests: { 'mycoplasma-pcr': 'Yes', 'bhv-fat': 'Unknown' }
+        })
+      )
     })
 
     test('Should start the next update from the laboratory details page', async () => {

@@ -9,11 +9,15 @@ import {
   endDiagnosticTestsConfirmation,
   redirectWithoutAnimalHealthRegulations
 } from './controller.js'
-import { getLabDetails } from './lab-diagnostic-tests.js'
+import {
+  getLabDetails,
+  getLabDiagnosticTestsRecord
+} from './lab-diagnostic-tests.js'
 import {
   LABORATORY_DETAILS_FIELD_NAMES,
   LABORATORY_DETAILS_PATH,
   LABORATORY_DETAILS_TITLE,
+  clearJourneyLaboratoryDetails,
   getJourneyLaboratoryDetails,
   keepJourneyLaboratoryDetails,
   laboratoryDetailsValues,
@@ -66,11 +70,31 @@ function renderLaboratoryDetails(h, values, errors) {
 }
 
 /**
- * The first step of updating the diagnostic tests, reached from the Animal
- * Health Regulations report's "How would you like to report". It starts from
- * what was answered earlier in this session (the user came back from the
- * tests), otherwise from the lab's last submitted details. Opening it ends
- * the previous submission's confirmation.
+ * Starts updating the diagnostic tests, from the Animal Health Regulations
+ * report's "How would you like to report" and its check your answers: what
+ * an earlier update left unsubmitted in this session is dropped, so the
+ * laboratory details page starts from the lab's latest submission, as it
+ * does in every other browser.
+ */
+export const updateDiagnosticTestsGetController = {
+  handler(request, h) {
+    const refused = redirectWithoutAnimalHealthRegulations(request, h)
+
+    if (refused) {
+      return refused
+    }
+
+    clearJourneyLaboratoryDetails(request)
+
+    return h.redirect(LABORATORY_DETAILS_PATH)
+  }
+}
+
+/**
+ * The first step of updating the diagnostic tests. It starts from what was
+ * answered earlier in this update (the user came back from the tests),
+ * unless the lab has submitted again since, otherwise from the lab's latest
+ * submitted details. Opening it ends the previous submission's confirmation.
  */
 export const laboratoryDetailsGetController = {
   async handler(request, h) {
@@ -83,7 +107,10 @@ export const laboratoryDetailsGetController = {
     endDiagnosticTestsConfirmation(request)
 
     const details =
-      getJourneyLaboratoryDetails(request) ?? (await getLabDetails(request))
+      getJourneyLaboratoryDetails(
+        request,
+        await getLabDiagnosticTestsRecord(request)
+      ) ?? (await getLabDetails(request))
 
     return renderLaboratoryDetails(h, laboratoryDetailsValues(details))
   }
@@ -94,7 +121,7 @@ export const laboratoryDetailsGetController = {
  * tests, and the user goes on to the tests.
  */
 export const laboratoryDetailsPostController = {
-  handler(request, h) {
+  async handler(request, h) {
     const refused = redirectWithoutAnimalHealthRegulations(request, h)
 
     if (refused) {
@@ -108,7 +135,11 @@ export const laboratoryDetailsPostController = {
       return renderLaboratoryDetails(h, values, errors)
     }
 
-    keepJourneyLaboratoryDetails(request, normaliseLaboratoryDetails(values))
+    keepJourneyLaboratoryDetails(
+      request,
+      normaliseLaboratoryDetails(values),
+      await getLabDiagnosticTestsRecord(request)
+    )
 
     return h.redirect(DIAGNOSTIC_TESTS_PATH).code(statusCodes.seeOther)
   }

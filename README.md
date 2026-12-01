@@ -125,8 +125,9 @@ What the user sees:
   warning at sign-in; choosing a lab is not supported yet.
 - **Update your diagnostic tests in use** is offered on the Animal Health
   Regulations "How would you like to report?" screen, so only to users who
-  hold that report type, and opens `/diagnostic-tests/laboratory-details`
-  (see [Diagnostic tests](#diagnostic-tests)).
+  hold that report type, and starts an update at `/diagnostic-tests/update`,
+  which opens `/diagnostic-tests/laboratory-details` (see
+  [Diagnostic tests](#diagnostic-tests)).
 
 A group membership change takes effect at the next token refresh. The
 successful sign-in log line records `organisationId` and `journeys`, so a DEV
@@ -687,7 +688,7 @@ qualifying tests it uses for each pathogen and whether each is UKAS
 accredited. Choosing **Submit an Animal Health Regulations report** on
 Submission Welcome opens "How would you like to report?"
 (`/animal-health-regulations/how-to-report`), whose last option, **Update
-your diagnostic tests in use**, opens
+your diagnostic tests in use**, goes through `/diagnostic-tests/update` to
 `/diagnostic-tests/laboratory-details`, then `/diagnostic-tests` ("Define
 your qualifying tests in use"): plain pages served by
 `src/server/routes/diagnostic-tests` rather than a forms-engine journey. The
@@ -710,17 +711,30 @@ text fields take up to 100 characters; the postcode must be a full UK
 postcode and is kept upper case with one space (`SY23 1ND`); the UKAS number,
 when given, must be up to 10 digits. Errors are shown in an error summary and
 next to their field. Valid answers are kept in the session
-(`diagnosticTestsLaboratoryDetails`) and the user goes on to the tests.
+(`diagnosticTestsLaboratoryDetails`), with the reference of the lab's latest
+submission they would replace, and the user goes on to the tests.
 **Back** returns to "How would you like to report?", and the breadcrumbs
 place the diagnostic tests pages under the Animal Health Regulations report.
-The page starts from what was
-answered earlier in the session, otherwise from the lab's last submitted
-details (see the store below), otherwise blank.
+
+The page starts from what was answered earlier in this update (the user came
+back from the tests), otherwise from the lab's latest submitted details (see
+the store below), otherwise blank. So that every browser signed in for the
+lab shows the same details:
+
+- An update starts at `/diagnostic-tests/update`, from "How would you like to
+  report?" and from the "Change" link of an Animal Health Regulations
+  report's check your answers. It drops whatever an earlier update left
+  unsubmitted in the session, then opens the page.
+- Answers given before the lab's latest submission, from this browser or
+  another, no longer count: the page starts from that submission instead,
+  and the tests page, opened or posted, sends the user back to the page
+  rather than replacing a submission they have not seen.
 
 ### Qualifying tests
 
 The tests page needs the laboratory details in the session: opened or posted
-without them (directly, or once the session has expired) it sends the user to
+without them (directly, once the session has expired, or once the lab has
+submitted again since they were given) it sends the user to
 `/diagnostic-tests/laboratory-details`. Each pathogen is a collapsed accordion
 section of checkboxes, one per test. Ticking a test reveals an
 **Accreditation** select (Yes, No, Unknown), which must be answered for every
