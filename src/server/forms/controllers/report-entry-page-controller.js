@@ -15,6 +15,8 @@ import {
   entriesPageOf,
   entryCaption,
   entryEvaluationState,
+  entryHeading,
+  entryHintValues,
   entryPagePath,
   entryPageHref,
   entryPagesOf,
@@ -28,7 +30,10 @@ import {
   upsertEntry
 } from './report-entries.js'
 import { QuestionPageController } from '@defra/forms-engine-plugin/controllers/QuestionPageController.js'
-import { getCacheService } from '@defra/forms-engine-plugin/engine/helpers.js'
+import {
+  evaluateTemplate,
+  getCacheService
+} from '@defra/forms-engine-plugin/engine/helpers.js'
 import Boom from '@hapi/boom'
 import Joi from 'joi'
 
@@ -371,7 +376,9 @@ export class ReportEntryPageController extends QuestionPageController {
    * Captions the page with the entry being added or edited, lists the
    * answers given so far above the question, lifts any notification banner
    * above the heading, and offers to save and exit or, while adding, to
-   * abort the entry.
+   * abort the entry. The first entry page introduces the entry, so it is
+   * headed with it ("Add entry 2") instead of captioned. Hints can name the
+   * report month and the entry's answers.
    */
   getViewModel(request, context, translator) {
     const viewModel = super.getViewModel(request, context, translator)
@@ -394,11 +401,39 @@ export class ReportEntryPageController extends QuestionPageController {
       }
     }
 
+    // The engine fills in Liquid templates in labels but not in hints, and
+    // its templates read top-level state, where an entry's answers never
+    // are. A hint here can name them ("tested in {{ month }} for
+    // {{ pathogen }}", see entryHintValues). Liquid escapes what it fills
+    // in, so the result is HTML.
+    const hintContext = {
+      ...context,
+      relevantState: entryHintValues(
+        this.model,
+        entry,
+        context.state,
+        translator
+      )
+    }
+
+    for (const { model } of questions) {
+      if (model.hint?.text) {
+        model.hint = { html: evaluateTemplate(model.hint.text, hintContext) }
+      }
+    }
+
+    const heading = this.isFirstEntryPage
+      ? {
+          pageTitle: entryHeading(this.model, entries, entry),
+          entryCaption: null
+        }
+      : { entryCaption: entryCaption(this.model, entries, entry) }
+
     return {
       ...viewModel,
       // The caption is rendered by the page, not as a section title
       sectionTitle: null,
-      entryCaption: entryCaption(this.model, entries, entry),
+      ...heading,
       banners: components.filter(isNotificationBanner),
       components: components.filter(
         (component) => !isNotificationBanner(component)

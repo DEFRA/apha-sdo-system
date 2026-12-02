@@ -20,6 +20,8 @@ import {
   PATHOGEN_SUMMARY_LABEL,
   recognitionOf,
   entryEvaluationState,
+  entryHeading,
+  entryHintValues,
   entryName,
   entryPageHref,
   entryPagePath,
@@ -145,6 +147,28 @@ describe('report entries', () => {
       expect(entryCaption(model, [first, second], second)).toBe(
         'Editing entry 2/2'
       )
+    })
+
+    test('Should head an entry being added with the position it will take', () => {
+      const entries = [buildEntry({ added: true })]
+
+      expect(entryHeading(model, [], { itemId: 'new' })).toBe('Add entry 1')
+      expect(entryHeading(model, entries, { itemId: 'new' })).toBe(
+        'Add entry 2'
+      )
+      expect(
+        entryHeading(model, [...entries, { itemId: SECOND_ENTRY_ID }], {
+          itemId: SECOND_ENTRY_ID
+        })
+      ).toBe('Add entry 2')
+    })
+
+    test('Should head an entry added before as being edited', () => {
+      const first = buildEntry({ added: true })
+      const second = buildOtherSpeciesEntry({ added: true })
+
+      expect(entryHeading(model, [first, second], first)).toBe('Edit entry 1')
+      expect(entryHeading(model, [first, second], second)).toBe('Edit entry 2')
     })
 
     test('Should offer the wording the report uses', () => {
@@ -808,6 +832,57 @@ describe('report entries', () => {
       expect(rows.map((row) => row.key.text)).toEqual([
         'Month your report covers'
       ])
+    })
+  })
+
+  describe('what the hints of an entry page name', () => {
+    test('Should name the report month and the answers as shown', () => {
+      const entry = buildEntry({
+        pathogen:
+          'Bovine Virus Diarrhoea Virus 1 (BVDV-1) or BVDV (-1 and -2 not differentiated)'
+      })
+
+      expect(
+        entryHintValues(model, entry, buildState([entry]), translator)
+      ).toEqual({
+        month: 'August 2026',
+        pathogen:
+          'Bovine Virus Diarrhoea Virus 1 (BVDV-1) or BVDV (1 and 2 not differentiated)',
+        species: 'Domestic cattle',
+        nation: 'England'
+      })
+    })
+
+    test('Should name a species not on the list as it was entered', () => {
+      const entry = buildOtherSpeciesEntry()
+
+      expect(
+        entryHintValues(model, entry, buildState([entry]), translator).species
+      ).toBe('Alpaca')
+    })
+
+    test('Should not name the other species of a species on the list', () => {
+      const entry = buildEntry({ otherSpecies: 'Alpaca' })
+
+      expect(
+        entryHintValues(model, entry, buildState([entry]), translator).species
+      ).toBe('Domestic cattle')
+    })
+
+    test('Should leave blank what has not been answered', () => {
+      const entry = { itemId: FIRST_ENTRY_ID }
+
+      expect(
+        entryHintValues(
+          model,
+          entry,
+          buildState([entry], {
+            reportDate__month: undefined,
+            reportDate__year: undefined
+          }),
+          translator
+        )
+      ).toEqual({ month: '', pathogen: '', species: '', nation: '' })
     })
   })
 

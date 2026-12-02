@@ -168,6 +168,18 @@ export function isAddedEntry(entry) {
 }
 
 /**
+ * The number of an entry, from 1: its place in the list, or the place it
+ * will take when it is not in the list yet.
+ * @param {object[]} entries - the entries in form state
+ * @param {object} entry - the entry
+ */
+function entryPosition(entries, entry) {
+  const index = entries.findIndex((other) => other.itemId === entry.itemId)
+
+  return (index === -1 ? entries.length : index) + 1
+}
+
+/**
  * "Adding entry 2" while an entry is first being answered, "Editing entry
  * 2/3" once it has been completed before: the caption of an entry page.
  * @param {{ pages?: object[] }} model - the form model
@@ -176,12 +188,28 @@ export function isAddedEntry(entry) {
  */
 export function entryCaption(model, entries, entry) {
   const title = entryTitleOf(model).toLowerCase()
-  const index = entries.findIndex((other) => other.itemId === entry.itemId)
-  const position = (index === -1 ? entries.length : index) + 1
+  const position = entryPosition(entries, entry)
 
   return isAddedEntry(entry)
     ? `Editing ${title} ${position}/${entries.length}`
     : `Adding ${title} ${position}`
+}
+
+/**
+ * "Add entry 2" while an entry is first being answered, "Edit entry 2" once
+ * it has been completed before: the heading of the first entry page, which
+ * introduces the entry.
+ * @param {{ pages?: object[] }} model - the form model
+ * @param {object[]} entries - the entries in form state
+ * @param {object} entry - the entry the page is for
+ */
+export function entryHeading(model, entries, entry) {
+  const title = entryTitleOf(model).toLowerCase()
+  const position = entryPosition(entries, entry)
+
+  return isAddedEntry(entry)
+    ? `Edit ${title} ${position}`
+    : `Add ${title} ${position}`
 }
 
 function isEntry(value) {
@@ -742,6 +770,34 @@ export function answersSoFar(model, page, entry, state, translator) {
     .filter((row) => row.value.html)
 
   return { rows }
+}
+
+/**
+ * What the hints of an entry page can name, as shown to the user: the month
+ * the report covers and the entry's pathogen, species and nation. A species
+ * that is not on the list is named as the user entered it.
+ * @param {{ pages?: object[] }} model - the form model
+ * @param {object} entry - the entry
+ * @param {object} state - the form state, for the report date
+ * @param {object} translator - the engine translator for the request
+ * @returns {{ month: string, pathogen: string, species: string, nation: string }}
+ */
+export function entryHintValues(model, entry, state, translator) {
+  const shown = (pages, name, answers) =>
+    pages
+      .flatMap((page) => page.collection.fields)
+      .find((field) => field.name === name)
+      ?.getDisplayStringFromState(answers, translator) ?? ''
+  const entryPages = relevantEntryPages(model, entry)
+
+  return {
+    month: shown(pagesBeforeEntries(model), 'reportDate', state),
+    pathogen: shown(entryPages, 'pathogen', entry),
+    species:
+      shown(entryPages, 'otherSpecies', entry) ||
+      shown(entryPages, 'species', entry),
+    nation: shown(entryPages, 'country', entry)
+  }
 }
 
 /**

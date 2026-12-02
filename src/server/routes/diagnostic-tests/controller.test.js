@@ -724,6 +724,16 @@ describe('diagnostic tests routes', () => {
       expect(result).not.toEqual(expect.stringContaining('Save and exit'))
     })
 
+    test('Should have a back link to the laboratory details', async () => {
+      const { result } = await getDiagnosticTests()
+
+      expect(result).toEqual(
+        expect.stringContaining(
+          `href="${LABORATORY_DETAILS_PATH}" class="govuk-back-link">Back</a>`
+        )
+      )
+    })
+
     test('Should send the user to the laboratory details page first', async () => {
       const { statusCode, headers } = await getDiagnosticTests(
         auth,
