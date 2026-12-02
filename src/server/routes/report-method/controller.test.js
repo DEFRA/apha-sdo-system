@@ -202,7 +202,7 @@ describe('report method routes', () => {
       )
       expect(result).toEqual(
         expect.stringContaining(
-          'Only use this service if you are setting up your qualifying tests for the first time, or updating which qualifying tests you offer or their UKAS accreditation status'
+          'Only use this service if you are setting up your qualifying tests for the first time, or updating which qualifying tests you offer or their UKAS accreditation status.'
         )
       )
 

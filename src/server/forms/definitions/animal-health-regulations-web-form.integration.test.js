@@ -308,7 +308,21 @@ describe('animal health regulations web form (end to end)', () => {
 
     const pathogenPage = await get(entryPage(PAGES.pathogen, first))
     expect(pathogenPage.statusCode).toBe(statusCodes.ok)
-    expect(entryCaption(pathogenPage.result)).toBe('Adding entry 1')
+
+    // The first entry page introduces the entry: headed with it rather than
+    // captioned, and saying what an entry is made up of
+    expect(pageHeading(pathogenPage.result)).toBe('Add entry 1')
+    expect(entryCaption(pathogenPage.result)).toBeUndefined()
+    expect(pathogenPage.result).toContain(
+      'Each entry is made up of the test results for:'
+    )
+    expect(pathogenPage.result).toContain(
+      '<li>one species (any number of individual animals)</li>'
+    )
+    expect(pathogenPage.result).toContain('Select the pathogen that was tested')
+    expect(pathogenPage.result).toMatch(
+      /<title>\s*Add entry 1 \| Disease surveillance data portal\s*<\/title>/
+    )
     expect(pathogenPage.result).toContain('Tritrichomonas foetus')
     expect(pathogenPage.result).toContain('Bovine Herpes Virus 1 (BHV-1)')
 
@@ -416,7 +430,7 @@ describe('animal health regulations web form (end to end)', () => {
     first = entryIdOf(freshEntry.headers.location)
 
     const restartedPage = await get(entryPage(PAGES.pathogen, first))
-    expect(entryCaption(restartedPage.result)).toBe('Adding entry 1')
+    expect(pageHeading(restartedPage.result)).toBe('Add entry 1')
     expect(
       /<select[\s\S]*?<\/select>/.exec(restartedPage.result)[0]
     ).not.toContain('selected')
@@ -569,16 +583,24 @@ describe('animal health regulations web form (end to end)', () => {
       ]
     ])
 
-    // The three totals are asked in regular weight, not as medium headings
+    // The three totals are asked in regular weight, not as medium headings,
+    // each with a hint naming the month and the entry's answers
+    const entryDescribed =
+      'in August 2026 for Tritrichomonas foetus for Alpaca in England'
+
+    expect(numbersPage.result).toContain('Total submissions')
     expect(numbersPage.result).toContain(
-      'Total submissions with at least one qualifying test'
+      `Total number of submissions tested ${entryDescribed} with at least one qualifying test`
     )
+    expect(numbersPage.result).toContain('Total positive submissions')
     expect(numbersPage.result).toContain(
-      'Total submissions that contained one or more positive samples'
+      `Total number of submissions tested ${entryDescribed} that contained one or more positive samples`
     )
+    expect(numbersPage.result).toContain('Total positive samples')
     expect(numbersPage.result).toContain(
-      'Total number of positive samples identified'
+      `Total number of positive samples identified ${entryDescribed}`
     )
+    expect(numbersPage.result).not.toContain('{{')
     expect(numbersPage.result).not.toContain('govuk-label--m')
 
     // Giving an earlier answer again unchanged comes straight back
@@ -689,7 +711,7 @@ describe('animal health regulations web form (end to end)', () => {
     expect(second).not.toBe(first)
 
     const secondPathogenPage = await get(entryPage(PAGES.pathogen, second))
-    expect(entryCaption(secondPathogenPage.result)).toBe('Adding entry 2')
+    expect(pageHeading(secondPathogenPage.result)).toBe('Add entry 2')
 
     await answer(
       entryPage(PAGES.pathogen, second),

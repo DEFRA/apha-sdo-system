@@ -244,6 +244,7 @@ function buildViewModel(selections = [], errors = []) {
 
   return {
     pageTitle: DIAGNOSTIC_TESTS_TITLE,
+    backLink: { text: 'Back', href: LABORATORY_DETAILS_PATH },
     diagnosticTestsPath: DIAGNOSTIC_TESTS_PATH,
     laboratoryDetailsPath: LABORATORY_DETAILS_PATH,
     testsGroupId: TESTS_GROUP_ID,

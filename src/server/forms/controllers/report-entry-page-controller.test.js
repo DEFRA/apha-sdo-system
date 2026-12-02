@@ -663,7 +663,7 @@ describe('ReportEntryPageController', () => {
         path: ['submissionsWithQualifyingTest'],
         href: '#submissionsWithQualifyingTest',
         name: 'submissionsWithQualifyingTest',
-        text: 'Total submissions with at least one qualifying test must be 0 or higher'
+        text: 'Total submissions must be 0 or higher'
       }
       const context = {
         ...buildContext(
@@ -925,7 +925,7 @@ describe('ReportEntryPageController', () => {
       const state = buildState([buildEntry()])
 
       expect(
-        pathogen.getViewModel(
+        species.getViewModel(
           buildRequest({ itemId: UNKNOWN_ENTRY_ID }),
           buildContext(state),
           translator
@@ -937,6 +937,39 @@ describe('ReportEntryPageController', () => {
           pageTitle: 'Which species was tested?'
         })
       )
+    })
+
+    test('Should head the first entry page with the entry being added, without a caption', () => {
+      const state = buildState([buildEntry()])
+
+      expect(
+        pathogen.getViewModel(
+          buildRequest({ itemId: UNKNOWN_ENTRY_ID }),
+          buildContext(state),
+          translator
+        )
+      ).toEqual(
+        expect.objectContaining({
+          sectionTitle: null,
+          entryCaption: null,
+          pageTitle: 'Add entry 2'
+        })
+      )
+    })
+
+    test('Should head the first entry page of an entry added before as being edited', () => {
+      const state = buildState([
+        buildEntry({ added: true }),
+        buildOtherSpeciesEntry({ added: true })
+      ])
+
+      expect(
+        pathogen.getViewModel(
+          buildRequest({ itemId: SECOND_ENTRY_ID }),
+          buildContext(state),
+          translator
+        ).pageTitle
+      ).toBe('Edit entry 2')
     })
 
     test('Should caption an entry added before as being edited, out of how many', () => {
@@ -1007,6 +1040,41 @@ describe('ReportEntryPageController', () => {
       )
 
       expect(components[0].model.label.classes).toBe('govuk-label--m')
+    })
+
+    test("Should fill in the report month and the entry's answers in a hint, escaped", () => {
+      QuestionPageController.prototype.getViewModel.mockReturnValue({
+        components: [
+          {
+            type: 'NumberField',
+            isFormComponent: true,
+            model: {
+              name: 'positiveSamples',
+              label: { text: 'Total positive samples' },
+              hint: {
+                text: 'Identified in {{ month }} for {{ pathogen }} for {{ species }} in {{ nation }}'
+              }
+            }
+          },
+          {
+            type: 'NumberField',
+            isFormComponent: true,
+            model: { name: 'positiveSubmissions', label: { text: 'No hint' } }
+          }
+        ]
+      })
+
+      const entry = buildOtherSpeciesEntry({ otherSpecies: 'Bird <b>' })
+      const { components } = numbers.getViewModel(
+        buildRequest({ itemId: SECOND_ENTRY_ID }),
+        buildContext(buildState([entry])),
+        translator
+      )
+
+      expect(components[0].model.hint).toEqual({
+        html: 'Identified in August 2026 for Tritrichomonas foetus for Bird &lt;b&gt; in England'
+      })
+      expect(components[1].model.hint).toBeUndefined()
     })
 
     test('Should lift notification banners out of the questions', () => {
