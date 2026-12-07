@@ -102,10 +102,17 @@ function authWithJourneys(journeys) {
 }
 
 const RESUBMIT_LINK =
-  /<a class="govuk-link govuk-link--no-visited-state" href="#">Resubmit<span class="govuk-visually-hidden"> report ([^<]+)<\/span><\/a>/g
+  /<a class="govuk-link govuk-link--no-visited-state" href="([^"]*)">Resubmit<span class="govuk-visually-hidden"> report ([^<]+)<\/span><\/a>/g
+
+function resubmitLinks(html) {
+  return [...html.matchAll(RESUBMIT_LINK)].map(([, href, reference]) => ({
+    href,
+    reference
+  }))
+}
 
 function resubmittedReferences(html) {
-  return [...html.matchAll(RESUBMIT_LINK)].map(([, reference]) => reference)
+  return resubmitLinks(html).map(({ reference }) => reference)
 }
 
 function paginationOf(html) {
@@ -222,6 +229,7 @@ describe('previous submissions routes', () => {
       BR: pageOf([
         report('BR', {
           referenceNumber: 'REF-1',
+          reportMonthYear: 'March 2026',
           status: SUBMISSION_STATUS.PROCESSING
         }),
         report('BR', {
@@ -230,6 +238,7 @@ describe('previous submissions routes', () => {
         }),
         report('BR', {
           referenceNumber: 'REF-3',
+          reportMonthYear: 'January 2026',
           status: SUBMISSION_STATUS.REJECTED
         })
       ])
@@ -246,6 +255,161 @@ describe('previous submissions routes', () => {
     }
 
     expect(resubmittedReferences(result)).toEqual(['REF-2', 'REF-3'])
+  })
+
+  test('Should send a report to be submitted again, and never offer it for the diagnostic tests', async () => {
+    answerWith({
+      AHR: pageOf([
+        report('AHR', {
+          referenceNumber: 'AHR/1 2',
+          status: SUBMISSION_STATUS.ACCEPTED
+        })
+      ]),
+      DT: pageOf([
+        report('DT', {
+          referenceNumber: 'DT-1',
+          status: SUBMISSION_STATUS.REJECTED
+        })
+      ])
+    })
+
+    const { result } = await getPreviousSubmissions({ journeys: ['AHR'] })
+
+    expect(resubmitLinks(result)).toEqual([
+      {
+        href: '/animal-health-regulations/resubmit/AHR%2F1%202',
+        reference: 'AHR/1 2'
+      }
+    ])
+  })
+
+  test('Should show a report replaced by a newer one for its month as resubmitted, without Resubmit', async () => {
+    const october = (referenceNumber, submittedAt, status) =>
+      report('AHR', {
+        referenceNumber,
+        reportMonthYear: 'October 2026',
+        submittedAt,
+        status
+      })
+
+    answerWith({
+      AHR: pageOf([
+        october(
+          '6UH-L3U-HNP',
+          '2026-12-07T10:00:00.000Z',
+          SUBMISSION_STATUS.PROCESSING
+        ),
+        october(
+          '5M7-DF3-XX4',
+          '2026-12-02T10:00:00.000Z',
+          SUBMISSION_STATUS.ACCEPTED
+        ),
+        report('AHR', {
+          referenceNumber: '8NS-MRU-T7X',
+          reportMonthYear: 'February 2021'
+        }),
+        october(
+          'TU9-RPJ-FJC',
+          '2026-11-30T10:00:00.000Z',
+          SUBMISSION_STATUS.ACCEPTED
+        )
+      ])
+    })
+
+    const { result } = await getPreviousSubmissions({ journeys: ['AHR'] })
+
+    expect(result.match(/govuk-tag--yellow">Resubmitted/g)).toHaveLength(2)
+    expect(result).toEqual(
+      expect.stringContaining('govuk-tag--blue">Processing')
+    )
+    expect(resubmittedReferences(result)).toEqual(['8NS-MRU-T7X'])
+  })
+
+  test('Should show a report replaced by one on an earlier page as resubmitted', async () => {
+    const replacing = report('BR', {
+      referenceNumber: 'NEW',
+      reportMonthYear: 'June 2025'
+    })
+    const replaced = report('BR', {
+      referenceNumber: 'OLD',
+      reportMonthYear: 'June 2025'
+    })
+
+    getSubmissionPage.mockImplementation(async (_request, _types, { page }) =>
+      pageOf(page === 1 ? [replacing] : [replaced], {
+        page,
+        hasNextPage: page === 1
+      })
+    )
+
+    const { result } = await getPreviousSubmissions({
+      journeys: ['BR'],
+      query: '?type=bat-rabies&page=2'
+    })
+
+    expect(requestedPages()).toEqual([
+      ['BR', { page: 2 }],
+      ['BR', { page: 1 }]
+    ])
+    expect(result).toEqual(
+      expect.stringContaining('govuk-tag--yellow">Resubmitted')
+    )
+    expect(resubmittedReferences(result)).toEqual([])
+  })
+
+  test('Should still show a page when the pages before it cannot be read', async () => {
+    getSubmissionPage.mockImplementation(async (_request, _types, { page }) => {
+      if (page === 1) {
+        throw new Error('API down')
+      }
+
+      return pageOf([report('BR', { referenceNumber: 'OLD' })], { page })
+    })
+
+    const { result } = await getPreviousSubmissions({
+      journeys: ['BR'],
+      query: '?type=bat-rabies&page=2'
+    })
+
+    expect(resubmittedReferences(result)).toEqual(['OLD'])
+  })
+
+  test('Should not offer to resubmit the diagnostic tests listed with the reports', async () => {
+    answerWith({
+      'AHR,DT': pageOf([
+        report('DT', {
+          referenceNumber: 'DT-1',
+          status: SUBMISSION_STATUS.REJECTED
+        })
+      ])
+    })
+
+    const { result } = await getPreviousSubmissions({ journeys: ['AHR'] })
+
+    expect(result).toContain('DT-1')
+    expect(resubmittedReferences(result)).toEqual([])
+  })
+
+  test('Should leave the Actions column off a table of the diagnostic tests alone', async () => {
+    answerWith({
+      DT: pageOf([
+        report('DT', {
+          referenceNumber: 'DT-1',
+          status: SUBMISSION_STATUS.ACCEPTED
+        })
+      ])
+    })
+
+    const { result } = await getPreviousSubmissions({ journeys: ['AHR'] })
+    const diagnosticTestsPanel = result.slice(
+      result.indexOf('id="diagnostic-tests-submissions"')
+    )
+
+    expect(diagnosticTestsPanel).toContain('DT-1')
+    expect(diagnosticTestsPanel).not.toMatch(
+      /class="govuk-table__header"[^>]*>\s*Actions\s*</
+    )
+    expect(resubmittedReferences(result)).toEqual([])
   })
 
   test('Should keep each report on one line, letting only a long file name wrap', async () => {

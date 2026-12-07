@@ -2,6 +2,7 @@ import {
   expectedReportFileName,
   matchesReportFileName,
   partitionFilesByName,
+  reportDateFromLabel,
   reportDateFromState,
   reportFileNameErrorText,
   reportMonthName,
@@ -67,6 +68,27 @@ describe('#reportMonthYearLabel', () => {
   test('Should have no label for an unusable report date', () => {
     expect(reportMonthYearLabel(undefined)).toBeUndefined()
     expect(reportMonthYearLabel({ month: 13, year: 2024 })).toBeUndefined()
+  })
+})
+
+describe('#reportDateFromLabel', () => {
+  test('Should read back the report date a label names', () => {
+    expect(reportDateFromLabel('March 2024')).toEqual(MARCH_2024)
+    expect(reportDateFromLabel('  november   2023 ')).toEqual({
+      month: 11,
+      year: 2023
+    })
+  })
+
+  test.each([
+    ['no label', null],
+    ['an empty label', ''],
+    ['an unknown month', 'Marchember 2024'],
+    ['a missing year', 'March'],
+    ['a short year', 'March 24'],
+    ['more words', 'March 2024 report']
+  ])('Should read no date from %s', (_description, label) => {
+    expect(reportDateFromLabel(label)).toBeUndefined()
   })
 })
 

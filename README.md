@@ -1019,9 +1019,97 @@ process has loaded it into the API (see
 [Reports just submitted](#reports-just-submitted)). The page does not
 refresh itself: reload it to see a change.
 
-**Actions** offers **Resubmit** on accepted and rejected reports; a report
-still processing has nothing to resubmit yet. The link is not wired to a
-journey yet (`#`).
+A report that a newer report of the same type for the same month has
+replaced shows as a yellow **Resubmitted** tag in place of its own status.
+The newer report counts once it is processing or accepted; a rejected one
+replaced nothing. A report replaced by one on an earlier page is found by
+reading the pages before it, up to `SUBMISSION_HISTORY_MAX_SCAN_PAGES`
+(see `resubmittedReferencesOf` in
+`src/server/routes/previous-submissions/reported-months.js`). The
+diagnostic tests are never shown as resubmitted.
+
+**Actions** offers **Resubmit** on accepted and rejected reports that have
+not been resubmitted; a report still processing has nothing to resubmit
+yet. It opens
+`/{slug}/resubmit/{reference}` (see
+[Replacing a report](#replacing-a-report)). The diagnostic tests are only
+ever submitted through "Update your diagnostic tests in use", so they are
+never offered **Resubmit**, and the **Diagnostic tests** tab has no
+**Actions** column.
+
+### Replacing a report
+
+A lab has one report per report type per month, so a report for a month
+the lab has already reported replaces it. The user is asked to confirm
+that first. Diagnostic tests are not covered here: they have their own
+update journey.
+
+**From the report date page.** Once the month is saved, on the upload
+journeys and the web form alike, `ReportDatePageController` looks for a
+report of the type for that month that is still processing or has been
+accepted (a rejected report never replaced anything). If it finds one, the
+user goes to `/{journey slug}/replace-report`, before the upload page or
+the first entry. That page is headed "You have already submitted a report
+for August 2026" and names the report's reference and submission date. It
+warns that the data in the new report will replace the data in that
+report. The two buttons do the following:
+
+- **Continue** records the confirmation in the journey's state as
+  `$$__resubmission` (see `src/server/forms/services/resubmission-state.js`).
+  Like `$$__savedAt`, it never reaches `submission.json`. The journey then
+  goes on: to the upload page, or for the web form to where the report
+  picks up, or back to check your answers after a change link. The month is
+  not asked about again unless it changes. A confirmation for another month
+  is dropped.
+
+While the confirmation holds for the month, the upload page is headed
+"Resubmit your report for August 2026" in place of "Upload your report".
+An inset reads "This is a resubmission for August 2026. The data in the
+file you upload will replace all the data in report {reference}." Once the
+month is changed, the page is an ordinary upload again.
+
+- **Cancel** removes the month from the journey's state, keeping any
+  entries, and leaves for Submission Welcome. The journey asks for the
+  month, and the confirmation, again.
+
+Check your answers runs the same check on submit. A user who reached it
+without confirming, by going straight to a later page, is sent back to
+the confirmation.
+
+**From the previous submissions page.** `/{slug}/resubmit/{reference}`
+shows the same confirmation for the report. Its Back link returns to the
+previous submissions page. The reference has to be in the lab's own
+history, accepted or rejected, and not replaced by a newer report for its
+month, or the page is not found; a history that cannot be read gives a 503. If only a rejected report covers the month,
+the page offers to submit it again, without the replacement warning. On
+**Continue**, the report is made again the way it was made before. A web
+form report is recognised by its workbook's file name
+(`{reference}-YYYY-MM-animal-health-regulations.xlsx`).
+
+- **Uploaded report:** the upload journey starts afresh with the month
+  already answered, and opens on the upload page, headed as a resubmission
+  for that month (see above).
+- **Web form report:** the report's entries are read back from
+  `{AZURE_BLOB_PREFIX}/{reference}/submission.json` in the Azure container
+  (see `src/server/forms/services/previous-web-form-entries.js`). The record
+  has to be the lab's AHR web form report. Each entry is validated against
+  the entry pages as if typed in again, so an answer the form would now
+  refuse is left out and asked for. The entries replace any saved web form
+  report (the confirmation says so) with the month already answered. The
+  user then goes through every page of every entry in turn, each filled in,
+  and on to the report entries page and check your answers. Back from the
+  first entry goes to the previous submissions page, not the month. If the
+  record cannot be read, the report starts with no entries and the first
+  entry page says so.
+
+**Finding the month's report.** The API cannot be asked for one month or one
+reference, so `src/server/routes/previous-submissions/reported-months.js`
+reads the lab's history of that report type page by page, newest first,
+including the reports just submitted. It stops at a match, at the last page,
+or after `SUBMISSION_HISTORY_MAX_SCAN_PAGES` pages (20). A month is matched
+on its label ("August 2026"). On the report date page, a history that
+cannot be read is logged and taken as no clash, so the journey is not
+blocked. A month filter on the API would make this a single call.
 
 ### Submission history
 

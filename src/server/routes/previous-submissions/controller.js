@@ -1,9 +1,18 @@
 import Joi from 'joi'
 import escapeHtml from 'lodash/escape.js'
 
+import { config } from '#/config/config.js'
 import { formatDate } from '#/config/nunjucks/filters/format-date.js'
 import { getAllowedSubmissionTypes } from '#/server/auth/report-access.js'
-import { submissionTypes } from '#/server/forms/report-types.js'
+import {
+  reportTypesByCode,
+  submissionTypes
+} from '#/server/forms/report-types.js'
+import { resubmitPath } from '#/server/forms/services/resubmission-state.js'
+import {
+  RESUBMITTABLE_STATUSES,
+  resubmittedReferencesOf
+} from './reported-months.js'
 import { SUBMISSION_STATUS, getSubmissionPage } from './submission-history.js'
 
 export const PREVIOUS_SUBMISSIONS_PATH = '/previous-submissions'
@@ -25,22 +34,29 @@ const NOT_KNOWN_TEXT = 'Not known'
 const TABLE_CLASS = 'app-submissions-table'
 const FILE_NAME_CELL_CLASS = 'app-submissions-table__file-name'
 
+// Shown in place of the pipeline's status once a newer report for the same
+// month has replaced the report (see resubmittedReferencesOf)
+const RESUBMITTED_STATUS = 'resubmitted'
+
 // GOV.UK tag colours as the Design System's examples use them: blue for
-// waiting on someone else, green for done, red for turned down
+// waiting on someone else, green for done, red for turned down, yellow for
+// no longer current
 const STATUS_TAGS = {
   [SUBMISSION_STATUS.PROCESSING]: { text: 'Processing', colour: 'blue' },
   [SUBMISSION_STATUS.ACCEPTED]: { text: 'Accepted', colour: 'green' },
-  [SUBMISSION_STATUS.REJECTED]: { text: 'Rejected', colour: 'red' }
+  [SUBMISSION_STATUS.REJECTED]: { text: 'Rejected', colour: 'red' },
+  [RESUBMITTED_STATUS]: { text: 'Resubmitted', colour: 'yellow' }
 }
 
-// A report still processing has nothing to correct yet
-const RESUBMITTABLE_STATUSES = new Set([
-  SUBMISSION_STATUS.ACCEPTED,
-  SUBMISSION_STATUS.REJECTED
-])
-
-// Not wired to a journey yet
-const RESUBMIT_HREF = '#'
+// Only reports are resubmitted from here, and only the month's current
+// one. The diagnostic tests are only ever submitted through "Update your
+// diagnostic tests in use".
+function isResubmittable(submission, status) {
+  return (
+    reportTypesByCode.has(submission.reportType.code) &&
+    RESUBMITTABLE_STATUSES.has(status)
+  )
+}
 
 /**
  * "Bat rabies", "Reportable diseases monthly": a report type's title without
@@ -67,33 +83,45 @@ function submittedCell(submission) {
   }
 }
 
-function statusCell(submission) {
-  const tag = STATUS_TAGS[submission.status]
+function statusCell(status) {
+  const tag = STATUS_TAGS[status]
 
   return {
     html: `<strong class="govuk-tag govuk-tag--${tag.colour}">${tag.text}</strong>`
   }
 }
 
-// The link names its report for screen reader users, who may hear it
-// without the rest of the row
-function actionsCell(submission) {
-  if (!RESUBMITTABLE_STATUSES.has(submission.status)) {
+// Resubmit opens the confirmation of submitting the report again (see
+// src/server/routes/replace-report). The link names its report for screen
+// reader users, who may hear it without the rest of the row. A report still
+// processing has nothing to correct yet.
+function actionsCell(submission, status) {
+  if (!isResubmittable(submission, status)) {
     return { text: '' }
   }
 
+  const href = resubmitPath(submission.reportType, submission.referenceNumber)
+
   return {
-    html: `<a class="govuk-link govuk-link--no-visited-state" href="${RESUBMIT_HREF}">Resubmit<span class="govuk-visually-hidden"> report ${escapeHtml(submission.referenceNumber)}</span></a>`
+    html: `<a class="govuk-link govuk-link--no-visited-state" href="${escapeHtml(href)}">Resubmit<span class="govuk-visually-hidden"> report ${escapeHtml(submission.referenceNumber)}</span></a>`
   }
 }
 
 /**
  * A GOV.UK table of one page of submissions, one line each. The type
  * column, by code (BR, AHR, DT), is only needed where submissions of more
- * than one type are listed together. Submissions that are accepted or
- * rejected can be resubmitted.
+ * than one type are listed together. Reports that are accepted or rejected
+ * can be resubmitted, until a newer report for their month replaces them;
+ * a table of the diagnostic tests alone has no Actions column.
+ * @param {object[]} submissions - one page, newest first
+ * @param {{ showReportType: boolean, showActions: boolean, resubmitted: Set<string> }} options
  */
-function buildTable(submissions, { showReportType }) {
+function buildTable(submissions, { showReportType, showActions, resubmitted }) {
+  const statusOf = (submission) =>
+    resubmitted.has(submission.referenceNumber)
+      ? RESUBMITTED_STATUS
+      : submission.status
+
   return {
     classes: TABLE_CLASS,
     head: [
@@ -103,7 +131,7 @@ function buildTable(submissions, { showReportType }) {
       { text: 'File name' },
       { text: 'Reference' },
       { text: 'Status' },
-      { text: 'Actions' }
+      ...(showActions ? [{ text: 'Actions' }] : [])
     ],
     rows: submissions.map((submission) => [
       { text: submission.reportMonthYear ?? NOT_KNOWN_TEXT },
@@ -111,8 +139,8 @@ function buildTable(submissions, { showReportType }) {
       submittedCell(submission),
       fileNameCell(submission),
       { text: submission.referenceNumber },
-      statusCell(submission),
-      actionsCell(submission)
+      statusCell(statusOf(submission)),
+      ...(showActions ? [actionsCell(submission, statusOf(submission))] : [])
     ])
   }
 }
@@ -190,15 +218,49 @@ async function submissionsPanel(request, listing, page) {
   const { submissions } = result
   const hrefOf = (number) =>
     `${PREVIOUS_SUBMISSIONS_PATH}?type=${listing.key}&page=${number}#${id}`
+  const newer = submissions.length
+    ? await submissionsBefore(request, listing.reportTypes, page)
+    : []
 
   return {
     ...panel,
     isEmpty: page === 1 && submissions.length === 0,
     table: submissions.length
-      ? buildTable(submissions, { showReportType: listing.showReportType })
+      ? buildTable(submissions, {
+          showReportType: listing.showReportType,
+          showActions: listing.reportTypes.some(({ code }) =>
+            reportTypesByCode.has(code)
+          ),
+          resubmitted: resubmittedReferencesOf([...newer, ...submissions])
+        })
       : null,
     text: submissions.length ? null : emptyTextOf(listing.emptyText, page),
     pagination: buildPagination(hrefOf, result, `${listing.heading} pages`)
+  }
+}
+
+/**
+ * The submissions on the pages before this one, newest first: the reports
+ * that may have replaced one on this page. Up to
+ * `submissionHistoryApi.maxScanPages` of them are read; when they cannot
+ * be, only the page itself is looked at.
+ */
+async function submissionsBefore(request, reportTypes, page) {
+  const pages = Math.min(
+    page - 1,
+    config.get('submissionHistoryApi.maxScanPages')
+  )
+
+  try {
+    const earlier = await Promise.all(
+      Array.from({ length: pages }, (_, index) =>
+        getSubmissionPage(request, reportTypes, { page: index + 1 })
+      )
+    )
+
+    return earlier.flatMap(({ submissions }) => submissions)
+  } catch {
+    return []
   }
 }
 

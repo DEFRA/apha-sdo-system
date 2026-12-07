@@ -1,7 +1,9 @@
 {#
   The upload page of a report journey, rendered by
   ReportFileUploadPageController. The engine's file-upload.html, except that
-  once the report's one file is attached the warning says how to change it.
+  once the report's one file is attached the warning says how to change it,
+  and a resubmission is headed with its month and names the report it
+  replaces.
 #}
 {% extends "index.html" %}
 
@@ -10,6 +12,10 @@
 {% from "govuk/components/warning-text/macro.njk" import govukWarningText %}
 
 {% block form %}
+  {% if resubmissionText %}
+    <div class="govuk-inset-text">{{ resubmissionText }}</div>
+  {% endif %}
+
   {{ componentList(componentsBefore) }}
 
   <div class="govuk-error-summary-container"></div>

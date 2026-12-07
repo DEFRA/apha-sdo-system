@@ -3,8 +3,10 @@ import { FileUploadPageController } from '@defra/forms-engine-plugin/controllers
 import {
   MAX_FILES_TEXT,
   ReportFileUploadPageController,
-  findReportFileUploadPage
+  findReportFileUploadPage,
+  resubmissionContentOf
 } from '#/server/forms/controllers/report-file-upload-page-controller.js'
+import { RESUBMISSION_KEY } from '#/server/forms/services/resubmission-state.js'
 
 const UPLOAD_PATH = '/files-upload'
 const FIELD_NAME = 'supportingDocuments'
@@ -287,6 +289,60 @@ describe('#getViewModel', () => {
     const result = controller.getViewModel({}, { state: {} }, {})
 
     expect(result.formComponent.model.hint).toEqual(hint)
+  })
+
+  describe('a resubmission, its replacement confirmed for the month', () => {
+    const confirmed = { reportMonth: '2024-03', replaces: 'REF-OLD' }
+
+    function viewModelFor(state) {
+      vi.spyOn(
+        FileUploadPageController.prototype,
+        'getViewModel'
+      ).mockReturnValue({
+        ...buildViewModel(undefined),
+        pageTitle: 'Upload your report'
+      })
+
+      return buildController().getViewModel({}, { state }, {})
+    }
+
+    test('Should head the page with the month and name the report the file replaces', () => {
+      const result = viewModelFor({
+        ...buildState(),
+        [RESUBMISSION_KEY]: confirmed
+      })
+
+      expect(result.pageTitle).toBe('Resubmit your report for March 2024')
+      expect(result.resubmissionText).toBe(
+        'This is a resubmission for March 2024. The data in the file you upload will replace all the data in report REF-OLD.'
+      )
+    })
+
+    test('Should name only the month when no report holds its data', () => {
+      expect(
+        resubmissionContentOf({
+          ...buildState(),
+          [RESUBMISSION_KEY]: { ...confirmed, replaces: null }
+        })
+      ).toEqual({
+        heading: 'Resubmit your report for March 2024',
+        text: 'This is a resubmission for March 2024.'
+      })
+    })
+
+    test('Should be an ordinary upload once the month has been changed', () => {
+      const result = viewModelFor({
+        ...buildState({ month: 4 }),
+        [RESUBMISSION_KEY]: confirmed
+      })
+
+      expect(result.pageTitle).toBe('Upload your report')
+      expect(result.resubmissionText).toBeNull()
+    })
+
+    test('Should be an ordinary upload without a replacement confirmed', () => {
+      expect(resubmissionContentOf(buildState())).toBeNull()
+    })
   })
 })
 

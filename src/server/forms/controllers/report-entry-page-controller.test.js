@@ -1,8 +1,12 @@
 import { ENTRIES_KEY } from '#/server/forms/controllers/report-entries.js'
-import { ReportEntryPageController } from '#/server/forms/controllers/report-entry-page-controller.js'
+import {
+  ENTRIES_UNAVAILABLE_TEXT,
+  ReportEntryPageController
+} from '#/server/forms/controllers/report-entry-page-controller.js'
 import { QuestionPageController } from '@defra/forms-engine-plugin/controllers/QuestionPageController.js'
 
 import { statusCodes } from '#/server/common/constants/status-codes.js'
+import { RESUBMISSION_KEY } from '#/server/forms/services/resubmission-state.js'
 import {
   ENTRIES_PATH,
   ENTRY_PATHS,
@@ -1366,6 +1370,102 @@ describe('ReportEntryPageController', () => {
           t
         )
       ).toBeUndefined()
+    })
+  })
+
+  describe('going through the entries of a report submitted again', () => {
+    const walkthrough = {
+      [RESUBMISSION_KEY]: {
+        reportMonth: '2026-08',
+        replaces: 'REF-OLD',
+        walkthrough: true
+      }
+    }
+    const twoEntries = () =>
+      buildState([buildEntry(), buildOtherSpeciesEntry()], walkthrough)
+    const postRequest = (itemId) =>
+      buildRequest({ itemId, payload: { action: 'validate' } })
+
+    test('Should go on from the last page of an entry to the first page of the next', async () => {
+      vi.spyOn(numbers, 'getState').mockResolvedValue(twoEntries())
+      const h = buildToolkit()
+
+      const response = await numbers.proceed(postRequest(FIRST_ENTRY_ID), h)
+
+      expect(h.redirect).toHaveBeenCalledWith(
+        entryHref(pathogen, SECOND_ENTRY_ID)
+      )
+      expect(response.statusCode).toBe(statusCodes.seeOther)
+    })
+
+    test('Should still go through every page of an entry', async () => {
+      vi.spyOn(species, 'getState').mockResolvedValue(twoEntries())
+      const h = buildToolkit()
+
+      await species.proceed(postRequest(SECOND_ENTRY_ID), h)
+
+      expect(h.redirect).toHaveBeenCalledWith(
+        entryHref(otherSpecies, SECOND_ENTRY_ID)
+      )
+    })
+
+    test('Should end the walk at the report entries page after the last entry', async () => {
+      const state = twoEntries()
+      vi.spyOn(numbers, 'getState').mockResolvedValue(state)
+      const mergeState = vi.spyOn(numbers, 'mergeState').mockResolvedValue()
+      const h = buildToolkit()
+
+      await numbers.proceed(postRequest(SECOND_ENTRY_ID), h)
+
+      expect(mergeState).toHaveBeenCalledWith(expect.anything(), state, {
+        [RESUBMISSION_KEY]: {
+          ...walkthrough[RESUBMISSION_KEY],
+          walkthrough: false
+        }
+      })
+      expect(h.redirect).toHaveBeenCalledWith(href(ENTRIES_PATH))
+    })
+
+    test('Should go back from the first page of an entry to the last page of the one before', () => {
+      expect(
+        pathogen.getBackLink(
+          buildRequest({ itemId: SECOND_ENTRY_ID }),
+          buildContext(twoEntries()),
+          t
+        )
+      ).toEqual({ text: 'Back', href: entryHref(numbers, FIRST_ENTRY_ID) })
+    })
+
+    test('Should go back from the first entry to the previous submissions page, not the month', () => {
+      expect(
+        pathogen.getBackLink(
+          buildRequest({ itemId: FIRST_ENTRY_ID }),
+          buildContext(twoEntries()),
+          t
+        )
+      ).toEqual({ text: 'Back', href: '/previous-submissions' })
+    })
+
+    test('Should say when the entries of the report could not be loaded', () => {
+      vi.spyOn(
+        QuestionPageController.prototype,
+        'getViewModel'
+      ).mockReturnValue({ pageTitle: 'Add entry 1', components: [] })
+
+      const state = buildState([], {
+        [RESUBMISSION_KEY]: {
+          ...walkthrough[RESUBMISSION_KEY],
+          entriesUnavailable: true
+        }
+      })
+
+      const viewModel = pathogen.getViewModel(
+        buildRequest({ itemId: FIRST_ENTRY_ID }),
+        buildContext(state),
+        translator
+      )
+
+      expect(viewModel.resubmissionNotice).toBe(ENTRIES_UNAVAILABLE_TEXT)
     })
   })
 })

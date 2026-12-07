@@ -24,6 +24,10 @@ const SPREADSHEET_MIME_TYPES = [
   'text/csv'
 ].join(',')
 
+// Where a report submitted again from the previous submissions page picks up,
+// its month already known
+export const FILES_UPLOAD_PATH = '/files-upload'
+
 const REPORT_DATE_PAGE_TITLE = 'What month does your report cover?'
 
 const REPORT_DATE_TITLE = 'Month covered'
@@ -71,11 +75,11 @@ function createPages({ ids, reportDateGuidance, earliestReportMonth }) {
           schema: {}
         }
       ],
-      next: [{ path: '/files-upload' }]
+      next: [{ path: FILES_UPLOAD_PATH }]
     },
     {
       id: ids.filesUploadPage,
-      path: '/files-upload',
+      path: FILES_UPLOAD_PATH,
       title: 'Upload your report',
       controller: 'ReportFileUploadPageController',
       components: [

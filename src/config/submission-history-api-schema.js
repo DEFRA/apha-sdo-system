@@ -47,6 +47,12 @@ export const submissionHistoryApiSchema = {
     default: 10,
     env: 'SUBMISSION_HISTORY_API_PAGE_SIZE'
   },
+  maxScanPages: {
+    doc: 'How many pages of the history are read, at most, to find the reports a lab has submitted for a month or under a reference (see src/server/routes/previous-submissions/reported-months.js). The API cannot be asked for one month',
+    format: 'nat',
+    default: 20,
+    env: 'SUBMISSION_HISTORY_MAX_SCAN_PAGES'
+  },
   pendingTtlMs: {
     doc: 'How long a report just submitted is shown, as processing, until the API returns it, in milliseconds (see src/server/routes/previous-submissions/pending-submissions.js)',
     format: 'nat',

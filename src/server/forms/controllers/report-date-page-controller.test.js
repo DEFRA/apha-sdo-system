@@ -8,6 +8,15 @@ import { QuestionPageController } from '@defra/forms-engine-plugin/controllers/Q
 
 import { ReportFileUploadPageController } from '#/server/forms/controllers/report-file-upload-page-controller.js'
 import { statusCodes } from '#/server/common/constants/status-codes.js'
+import { RESUBMISSION_KEY } from '#/server/forms/services/resubmission-state.js'
+import { findReplacedSubmission } from '#/server/routes/previous-submissions/reported-months.js'
+
+vi.mock('#/server/routes/previous-submissions/reported-months.js', () => ({
+  findReplacedSubmission: vi.fn(() => Promise.resolve(null))
+}))
+
+const REPLACE_HREF = '/bat-rabies/replace-report'
+const REPLACED = { referenceNumber: 'REF-OLD' }
 
 const UPLOAD_HREF = '/bat-rabies/files-upload'
 const CONTINUE_RESPONSE = { continued: true }
@@ -223,6 +232,110 @@ describe('#makePostRouteHandler', () => {
 
     expect(uploadPage.rejectMisnamedFiles).not.toHaveBeenCalled()
     expect(response).toBe(CONTINUE_RESPONSE)
+  })
+
+  describe('with a report already submitted for the month', () => {
+    beforeEach(() => {
+      findReplacedSubmission.mockResolvedValue(REPLACED)
+    })
+
+    afterEach(() => {
+      findReplacedSubmission.mockResolvedValue(null)
+    })
+
+    test('Should ask the user to confirm replacing it before going on', async () => {
+      const uploadPage = buildUploadPage([{ uploadId: 'upload-1' }])
+      const controller = buildController(uploadPage)
+      const request = buildRequest()
+      const context = buildContext()
+
+      stubDefaultHandler()
+
+      const response = await controller.makePostRouteHandler()(
+        request,
+        context,
+        buildToolkit()
+      )
+
+      expect(findReplacedSubmission).toHaveBeenCalledWith(
+        request,
+        expect.objectContaining({ code: 'BR' }),
+        { month: 4, year: 2024 }
+      )
+      expect(response).toEqual({
+        path: REPLACE_HREF,
+        code: statusCodes.seeOther
+      })
+      // The upload page turns the file away when the user gets there
+      expect(uploadPage.rejectMisnamedFiles).not.toHaveBeenCalled()
+    })
+
+    test('Should carry a change link back along', async () => {
+      const controller = buildController(buildUploadPage())
+
+      stubDefaultHandler()
+
+      const response = await controller.makePostRouteHandler()(
+        {
+          payload: { action: 'continue' },
+          query: { returnUrl: '/bat-rabies/summary' }
+        },
+        buildContext(),
+        buildToolkit()
+      )
+
+      expect(response.path).toBe(
+        `${REPLACE_HREF}?returnUrl=${encodeURIComponent('/bat-rabies/summary')}`
+      )
+    })
+
+    test('Should not ask again once replacing the month is confirmed', async () => {
+      const controller = buildController(buildUploadPage())
+
+      stubDefaultHandler()
+
+      const response = await controller.makePostRouteHandler()(
+        buildRequest(),
+        buildContext({
+          state: {
+            reportDate__month: 4,
+            reportDate__year: 2024,
+            [RESUBMISSION_KEY]: { reportMonth: '2024-04', replaces: 'REF-OLD' }
+          }
+        }),
+        buildToolkit()
+      )
+
+      expect(findReplacedSubmission).not.toHaveBeenCalled()
+      expect(response).toBe(CONTINUE_RESPONSE)
+    })
+
+    test('Should drop a replacement confirmed for another month, and ask again', async () => {
+      const controller = buildController(buildUploadPage())
+      const context = buildContext({
+        state: {
+          reportDate__month: 4,
+          reportDate__year: 2024,
+          [RESUBMISSION_KEY]: { reportMonth: '2024-03', replaces: 'REF-OLD' }
+        }
+      })
+
+      controller.setState = vi.fn()
+      stubDefaultHandler()
+
+      const response = await controller.makePostRouteHandler()(
+        buildRequest(),
+        context,
+        buildToolkit()
+      )
+
+      expect(controller.setState).toHaveBeenCalledWith(expect.anything(), {
+        reportDate__month: 4,
+        reportDate__year: 2024
+      })
+      expect(context.state).not.toHaveProperty(RESUBMISSION_KEY)
+      expect(response.path).toBe(REPLACE_HREF)
+    })
   })
 
   test('Should carry on as normal for a journey without an upload page', async () => {

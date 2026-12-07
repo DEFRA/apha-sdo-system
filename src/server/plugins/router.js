@@ -4,6 +4,7 @@ import { home } from '../routes/home/index.js'
 import { authRoutes } from '../routes/auth/index.js'
 import { submissionWelcome } from '../routes/submission-welcome/index.js'
 import { reportMethod } from '../routes/report-method/index.js'
+import { replaceReport } from '../routes/replace-report/index.js'
 import { diagnosticTests } from '../routes/diagnostic-tests/index.js'
 import { previousSubmissions } from '../routes/previous-submissions/index.js'
 import { health } from '../routes/health/index.js'
@@ -33,6 +34,10 @@ export const router = {
 
       // File upload or web form choice for report types offering both
       await server.register([reportMethod])
+
+      // Confirming that a report replaces the one already submitted for its
+      // month, and Resubmit from the previous submissions page
+      await server.register([replaceReport])
 
       // The qualifying tests a lab uses and their accreditation
       await server.register([diagnosticTests])
