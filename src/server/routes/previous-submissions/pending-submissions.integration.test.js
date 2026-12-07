@@ -114,7 +114,9 @@ describe('reports just submitted, through the server', () => {
       auth
     })
 
-    expect(after.result.match(/48B-2LK-8NS/g)).toHaveLength(2)
+    // In the Reference column, and in the Resubmit link's address and its
+    // visually hidden text: the one row, no longer doubled
+    expect(after.result.match(/48B-2LK-8NS/g)).toHaveLength(3)
     expect(after.result).toEqual(
       expect.stringContaining('govuk-tag--green">Accepted')
     )

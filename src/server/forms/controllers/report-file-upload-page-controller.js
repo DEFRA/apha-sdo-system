@@ -1,11 +1,13 @@
 import { FileUploadPageController } from '@defra/forms-engine-plugin/controllers/FileUploadPageController.js'
 import { getCacheService } from '@defra/forms-engine-plugin/engine/helpers.js'
 
+import { confirmedResubmissionOf } from '../services/resubmission-state.js'
 import {
   expectedReportFileName,
   partitionFilesByName,
   reportDateFromState,
   reportFileNameErrorText,
+  reportMonthYearLabel,
   uploadedFileName
 } from '../validation/report-file-name.js'
 
@@ -123,7 +125,38 @@ export class ReportFileUploadPageController extends FileUploadPageController {
       }
     }
 
-    return { ...viewModel, maxFilesText: MAX_FILES_TEXT }
+    const resubmission = resubmissionContentOf(context?.state)
+
+    return {
+      ...viewModel,
+      ...(resubmission ? { pageTitle: resubmission.heading } : {}),
+      maxFilesText: MAX_FILES_TEXT,
+      resubmissionText: resubmission?.text ?? null
+    }
+  }
+}
+
+/**
+ * How the upload page names a resubmission, once the user has confirmed
+ * replacing the report for the month (see src/server/routes/replace-report):
+ * a heading naming the month, and a line naming the report the file
+ * replaces. Null for any other report, or once the month is changed.
+ * @param {object} [state] - the form state
+ * @returns {{ heading: string, text: string } | null}
+ */
+export function resubmissionContentOf(state) {
+  const marker = confirmedResubmissionOf(state)
+  const monthYear = reportMonthYearLabel(reportDateFromState(state))
+
+  if (!marker || !monthYear) {
+    return null
+  }
+
+  return {
+    heading: `Resubmit your report for ${monthYear}`,
+    text: marker.replaces
+      ? `This is a resubmission for ${monthYear}. The data in the file you upload will replace all the data in report ${marker.replaces}.`
+      : `This is a resubmission for ${monthYear}.`
   }
 }
 

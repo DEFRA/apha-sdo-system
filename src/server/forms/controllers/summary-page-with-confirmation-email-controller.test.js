@@ -3,6 +3,8 @@ import { SummaryPageController } from '@defra/forms-engine-plugin/controllers/Su
 import { ReportFileUploadPageController } from '#/server/forms/controllers/report-file-upload-page-controller.js'
 import { SummaryPageWithConfirmationEmailController } from '#/server/forms/controllers/summary-page-with-confirmation-email-controller.js'
 import { statusCodes } from '#/server/common/constants/status-codes.js'
+import { RESUBMISSION_KEY } from '#/server/forms/services/resubmission-state.js'
+import { findReplacedSubmission } from '#/server/routes/previous-submissions/reported-months.js'
 import {
   ENTRIES_PATH,
   WEB_FORM_SLUG,
@@ -13,6 +15,10 @@ import {
   buildWebFormModel,
   pageOf
 } from '#/test-helpers/web-form-model.js'
+
+vi.mock('#/server/routes/previous-submissions/reported-months.js', () => ({
+  findReplacedSubmission: vi.fn(() => Promise.resolve(null))
+}))
 
 const UPLOAD_HREF = '/bat-rabies/files-upload'
 const SUBMITTED_RESPONSE = { submitted: true }
@@ -243,6 +249,50 @@ describe('#getSummaryViewModel', () => {
 })
 
 describe('#handleFormSubmit', () => {
+  test('Should send a report for a month already reported to confirm replacing it first', async () => {
+    findReplacedSubmission.mockResolvedValueOnce({ referenceNumber: 'OLD' })
+    const uploadPage = buildUploadPage()
+    const controller = buildController([uploadPage])
+    const h = buildToolkit()
+
+    const submit = stubSubmit()
+
+    const response = await controller.handleFormSubmit(
+      { payload: { qualifyingTestsConfirmed: 'confirmed' } },
+      { state: { reportDate__month: 3, reportDate__year: 2024 } },
+      h
+    )
+
+    expect(submit).not.toHaveBeenCalled()
+    expect(uploadPage.rejectMisnamedFiles).not.toHaveBeenCalled()
+    expect(response).toEqual({
+      path: '/bat-rabies/replace-report',
+      code: statusCodes.seeOther
+    })
+  })
+
+  test('Should submit a confirmed replacement without asking again', async () => {
+    const controller = buildController([buildUploadPage()])
+
+    const submit = stubSubmit()
+
+    const response = await controller.handleFormSubmit(
+      {},
+      {
+        state: {
+          reportDate__month: 3,
+          reportDate__year: 2024,
+          [RESUBMISSION_KEY]: { reportMonth: '2024-03', replaces: 'OLD' }
+        }
+      },
+      buildToolkit()
+    )
+
+    expect(findReplacedSubmission).not.toHaveBeenCalled()
+    expect(submit).toHaveBeenCalled()
+    expect(response).toBe(SUBMITTED_RESPONSE)
+  })
+
   test('Should submit when every uploaded file is named after the report date', async () => {
     const uploadPage = buildUploadPage()
     const controller = buildController([uploadPage])

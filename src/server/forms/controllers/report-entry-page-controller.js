@@ -39,6 +39,15 @@ import Joi from 'joi'
 
 import { POST_SIGN_IN_PATH } from '#/server/auth/auth-constants.js'
 import { statusCodes } from '#/server/common/constants/status-codes.js'
+import { PREVIOUS_SUBMISSIONS_PATH } from '#/server/routes/previous-submissions/controller.js'
+import {
+  RESUBMISSION_KEY,
+  resubmissionOf
+} from '../services/resubmission-state.js'
+
+// A report submitted again whose entries could not be read back
+export const ENTRIES_UNAVAILABLE_TEXT =
+  'The entries of the report you are submitting again could not be loaded. Enter them again.'
 
 // Rendered above the page heading rather than among the questions
 const NOTIFICATION_BANNER = 'NotificationBanner'
@@ -70,6 +79,12 @@ const BACK_TEXT_KEY = 'common.back'
  * pathogen is not reported for, the other species once the species is on
  * the list), and the user is asked only what is then missing before being
  * returned to where the change came from.
+ *
+ * A report submitted again from the previous submissions page starts with
+ * the entries of the report submitted (see src/server/routes/replace-report),
+ * and its entries are gone through one after another, every page of each,
+ * before the report entries page. The month is already answered, so Back
+ * from the first entry returns to the previous submissions page.
  *
  * Beside Continue, "Save and exit" leaves for Submission Welcome without
  * saving the page being left (the pages before it are already saved), and
@@ -353,11 +368,46 @@ export class ReportEntryPageController extends QuestionPageController {
     const pages = relevantEntryPages(this.model, entry)
     const nextPage = pages[pages.indexOf(this) + 1]
 
-    return redirectTo(
-      nextPage
-        ? entryPageHref(nextPage, itemId)
-        : this.getHref(this.entriesPagePath)
-    )
+    if (nextPage) {
+      return redirectTo(entryPageHref(nextPage, itemId))
+    }
+
+    const marker = resubmissionOf(state)
+
+    if (marker?.walkthrough) {
+      return redirectTo(
+        await this.nextInWalkthrough(request, state, marker, itemId)
+      )
+    }
+
+    return redirectTo(this.getHref(this.entriesPagePath))
+  }
+
+  /**
+   * Going through the entries of a report submitted again (see
+   * src/server/routes/replace-report): from the last page of an entry, on to
+   * the first page of the next one. After the last entry the walk is over,
+   * and the report entries page follows.
+   * @param {object} request - the hapi request
+   * @param {object} state - the form state
+   * @param {object} marker - the resubmission marker
+   * @param {string} itemId - the id of the entry just answered
+   * @returns {Promise<string>} where to go
+   */
+  async nextInWalkthrough(request, state, marker, itemId) {
+    const entries = entriesOf(state)
+    const index = entries.findIndex((entry) => entry.itemId === itemId)
+    const nextEntry = index === -1 ? undefined : entries[index + 1]
+
+    if (nextEntry) {
+      return entryPageHref(this.entryPages[0], nextEntry.itemId)
+    }
+
+    await this.mergeState(request, state, {
+      [RESUBMISSION_KEY]: { ...marker, walkthrough: false }
+    })
+
+    return this.getHref(this.entriesPagePath)
   }
 
   /**
@@ -445,6 +495,10 @@ export class ReportEntryPageController extends QuestionPageController {
         context.state,
         translator
       ),
+      resubmissionNotice:
+        resubmissionOf(context.state)?.entriesUnavailable && !entries.length
+          ? ENTRIES_UNAVAILABLE_TEXT
+          : null,
       saveAndExitText: SAVE_AND_EXIT_TEXT,
       abortText: ABORT_ENTRY_TEXT,
       // An entry added before is removed from the report entries page, with
@@ -528,6 +582,13 @@ export class ReportEntryPageController extends QuestionPageController {
       }
     }
 
+    if (resubmissionOf(context.state)?.walkthrough) {
+      return {
+        text: t(BACK_TEXT_KEY),
+        href: this.walkthroughBackHref(entriesOf(context.state), entry)
+      }
+    }
+
     const others = entriesOf(context.state).filter(
       ({ itemId }) => itemId !== entry.itemId
     )
@@ -544,6 +605,27 @@ export class ReportEntryPageController extends QuestionPageController {
       text: t(BACK_TEXT_KEY),
       href: this.getHref(backPath)
     }
+  }
+
+  /**
+   * Back from the first page of an entry while going through the entries of
+   * a report submitted again: to the last page of the entry before, or from
+   * the first entry to the previous submissions page the report was chosen
+   * on. The month was not asked, so its page is not on the way back.
+   * @param {object[]} entries - the entries in form state
+   * @param {object} entry - the entry the page is for
+   */
+  walkthroughBackHref(entries, entry) {
+    const index = entries.findIndex(({ itemId }) => itemId === entry.itemId)
+    const previousEntry = index > 0 ? entries[index - 1] : undefined
+
+    if (!previousEntry) {
+      return PREVIOUS_SUBMISSIONS_PATH
+    }
+
+    const lastPage = relevantEntryPages(this.model, previousEntry).at(-1)
+
+    return entryPageHref(lastPage, previousEntry.itemId)
   }
 }
 

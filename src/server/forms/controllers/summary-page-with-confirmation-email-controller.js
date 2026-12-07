@@ -7,6 +7,7 @@ import { UPDATE_DIAGNOSTIC_TESTS_PATH } from '#/server/routes/diagnostic-tests/l
 import { reportTypesBySlug } from '../report-types.js'
 import { uploadedFileName } from '../validation/report-file-name.js'
 import { findReportFileUploadPage } from './report-file-upload-page-controller.js'
+import { unconfirmedReplacementPath } from './report-date-page-controller.js'
 import {
   CHANGE_TEXT,
   ENTRIES_KEY,
@@ -39,6 +40,8 @@ const QUALIFYING_TESTS_ERROR_HREF = '#qualifying-tests'
 // is in state without looking at context.errors, so a file that no longer
 // matches the report date, or a report whose entries are missing or
 // incomplete, is turned away here rather than reaching the output service.
+// So is a report for a month already reported whose replacement the user has
+// not confirmed.
 export class SummaryPageWithConfirmationEmailController extends SummaryPageController {
   constructor(model, pageDef) {
     super(model, pageDef)
@@ -69,6 +72,18 @@ export class SummaryPageWithConfirmationEmailController extends SummaryPageContr
   }
 
   async handleFormSubmit(request, context, h) {
+    // A month already reported, reached without confirming its replacement
+    // (by going straight to a later page, say)
+    const replacePath = await unconfirmedReplacementPath(
+      request,
+      this.model,
+      context.state
+    )
+
+    if (replacePath) {
+      return h.redirect(replacePath).code(statusCodes.seeOther)
+    }
+
     const uploadPage = findReportFileUploadPage(this.model)
 
     if (uploadPage) {

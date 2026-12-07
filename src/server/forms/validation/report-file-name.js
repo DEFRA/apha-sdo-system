@@ -89,6 +89,29 @@ export function reportMonthYearLabel(reportDate) {
 }
 
 /**
+ * The report date a label such as "March 2024" names, the reverse of
+ * reportMonthYearLabel, or undefined when it names none. The submission
+ * history holds a report's month this way.
+ * @param {string | null} [label] - a month name and year
+ * @returns {{ month: number, year: number } | undefined}
+ */
+export function reportDateFromLabel(label) {
+  const [monthName, year, ...rest] = String(label ?? '')
+    .trim()
+    .split(/\s+/)
+  const month =
+    MONTH_NAMES.findIndex(
+      (name) => name.toLowerCase() === monthName?.toLowerCase()
+    ) + 1
+
+  if (!month || rest.length || !/^\d{4}$/.test(year ?? '')) {
+    return undefined
+  }
+
+  return { month, year: Number(year) }
+}
+
+/**
  * The month of a report date by its English name, e.g. "March", or undefined
  * when the date is missing or unusable. APHA's report workbook holds the
  * month this way (see

@@ -10,6 +10,8 @@
     entry page, a heading saying so ("Add entry 2") in place of the title
   - Save and exit beside Continue, and while adding an entry, a link-styled
     button to abort it
+  - for a report submitted again whose entries could not be read back, a
+    note asking for them again
 #}
 {% extends baseLayoutPath %}
 
@@ -51,6 +53,10 @@
         </h1>
       {% elif entryCaption %}
         <span class="govuk-caption-m">{{ entryCaption }}</span>
+      {% endif %}
+
+      {% if resubmissionNotice %}
+        <div class="govuk-inset-text">{{ resubmissionNotice }}</div>
       {% endif %}
 
       <form method="post" action="#" novalidate>
